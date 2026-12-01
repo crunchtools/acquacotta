@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - CI: a release dispatch takes optional `item` and `includes` inputs (sdlc 0.23.0), so a release PR carries its work-item id and lists the items it ships.
 
+### Fixed
+
+- `.sdlc/bin/sdlc` is sdlc's current bootstrap again: cosign comes from Red Hat's hardened image on registry.access.redhat.com, never ghcr.io (a2130).
+
 ## [2.38.0] - 2026-11-24
 
 ### Changed

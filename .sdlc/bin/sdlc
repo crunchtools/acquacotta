@@ -4,9 +4,9 @@
 #
 # The launcher (bin/sdlc) ships inside quay.io/crunchtools/sdlc, so it floats
 # with the image tag exactly as the tools in the image do: `:latest` by
-# default, SDLC_IMAGE=main for what has merged and not been released, a
-# release such as SDLC_IMAGE=0.9.0, or SDLC_IMAGE=@sha256:<digest>. Nothing
-# else: this file runs whatever it pulls, so it pulls from that one repository.
+# default, a release such as SDLC_IMAGE=0.9.0, or SDLC_IMAGE=@sha256:<digest>.
+# Nothing else: this file runs whatever it pulls, so it pulls from that one
+# repository. `main` is refused: :main stopped at 0.15.8 with container.yml.
 # A seat trying a local build runs a python-sdlc clone's bin/sdlc instead. The
 # image prints the launcher with its own ref written into it (`sdlc launcher
 # <ref>`), so the launcher and the image it starts cannot disagree.
@@ -24,8 +24,8 @@
 # The image decides every repo's required `sdlc ci` check, so a pushed tag is
 # not enough: the digest the tag resolves to must carry a cosign signature by
 # a key inlined below, so the file the gate trusts carries its own trust root.
-# A release is signed by sdlc's own key; main, and the releases before 0.15.2,
-# by the fleet key (see "Which key vouches" below). cosign runs from a digest-pinned image, as the host contract
+# A release is signed by sdlc's own key; the releases before 0.15.2, and the
+# retired :main, by the fleet key (see "Which key vouches" below). cosign runs from a digest-pinned image, as the host contract
 # needs; podman's own sigstore policy would need a registries.d that podman
 # cannot be pointed at without faking HOME, which moves its storage too. The
 # launcher and every check then run by that digest, so a tag moving mid-run
@@ -37,7 +37,7 @@ set -u
 
 FLEET=quay.io/crunchtools/sdlc
 refuse() {
-  printf 'sdlc: GATE CANNOT RUN: SDLC_IMAGE=%s is not main, latest, X.Y.Z or @sha256:<64 hex> of %s\n' \
+  printf 'sdlc: GATE CANNOT RUN: SDLC_IMAGE=%s is not latest, X.Y.Z or @sha256:<64 hex> of %s\n' \
     "${SDLC_IMAGE:-}" "$FLEET" >&2
   exit 2
 }
@@ -50,7 +50,8 @@ case $want in
   "$FLEET"@*) want=${want#"$FLEET"} ;;
 esac
 case $want in
-  main|latest) image=$FLEET:$want ;;
+  main) cannot "SDLC_IMAGE=main: :main is no longer published; it stopped at 0.15.8 when sdlc's container.yml was retired. Use latest, a release X.Y.Z or @sha256:<digest>; to try unreleased sdlc, build it and run a clone's bin/sdlc with SDLC_IMAGE=localhost/sdlc:dev" ;;
+  latest) image=$FLEET:$want ;;
   @sha256:*)
     hex=${want#@sha256:}
     case $hex in *[!0-9a-f]*) refuse ;; esac
@@ -71,11 +72,11 @@ esac
 SDLC_KEY_ID=06d55be78e4b1bac
 # The fleet key: crunchtools/constitution keys/crunchtools-bootc.pub, whose
 # private half promote signs with (ci.yml's promote job, via sdlc event). It
-# still signs :main (container.yml) and signed the releases up to 0.15.1.
+# signed the releases up to 0.15.1 and the retired :main.
 FLEET_KEY_ID=9c300eea7ce2867d
-# cosign v2.6.5, the signer's version: v3 keeps signatures where podman and
-# bootc cannot read them. The index digest, so every architecture gets it.
-COSIGN=ghcr.io/sigstore/cosign/cosign@sha256:ad281047f85c5e1fc6ffbc30c2b55be3b07b4032bef715a12122ce5829619aca
+# cosign 3.1.6 from Hummingbird; it verifies the .sig tags the signer writes in
+# cosign's legacy format. The index digest, so every architecture gets it.
+COSIGN=registry.access.redhat.com/hi/cosign@sha256:a64a815e27be23817d46425c97cb93db9e70b8bb2d4170e7d6b015d82b1576b8
 
 dir=$(mktemp -d) || exit 2
 trap 'rm -rf "$dir"' EXIT
@@ -97,11 +98,9 @@ FLEET_KEY
 # Which key vouches. A release (latest, X.Y.Z) only by sdlc's: every repo's
 # promote job holds the fleet key's private half, so a fleet key that could
 # vouch for :latest would let any fleet repo's CI forge the image every hook
-# runs. main is still signed by the fleet key alone, and a digest is one the
-# person typed, so either key will do for those two. A release before 0.15.2
+# runs. A digest is one the person typed, so either key will do for it. A release before 0.15.2
 # is reached by its digest.
 case $want in
-  main)           keys='fleet sdlc' who="sdlc's key or the crunchtools fleet key" ;;
   @sha256:*)      keys='sdlc fleet' who="sdlc's key or the crunchtools fleet key" ;;
   *)              keys=sdlc         who="sdlc's key" ;;
 esac
