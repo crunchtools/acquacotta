@@ -86,7 +86,7 @@ known-first-party = ["app", "sheets_storage"]
 
 # RT#1564: requirements.in/requirements.txt (and the Dependabot pip block that
 # maintained them) are retired. pyproject.toml + uv.lock are now the single
-# dependency source; Containerfile and Containerfile.base export uv.lock via a
+# dependency source; Containerfile and Containerfile.test export uv.lock via a
 # lock stage (`uv export --frozen --no-dev ...`) instead of installing a
 # separately-compiled requirements.txt.
 [dependency-groups]
@@ -132,15 +132,6 @@ boot-env = """
 FLASK_SECRET_KEY=gate-only
 FLASK_HOST=127.0.0.1
 """
-
-# The image the app builds FROM: runtime and locked dependencies, no app. The
-# app is built FROM the digest this run pushes and booted, which is what proves
-# a base works; the weekly and parent-poll rebuilds cascade to the app.
-[[tool.sdlc.images]]
-name = "acquacotta-base"
-containerfile = "Containerfile.base"
-boot = "none"
-boot-none-reason = "carries no app; the acquacotta image built FROM this digest in the same run is the boot gate"
 
 [tool.sdlc.ci]
 checks = ["js-tests", "app-image", "app-boot"]

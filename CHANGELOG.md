@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The base image moved to its own repository, crunchtools/acquacotta-base, which
+  builds and publishes `quay.io/crunchtools/acquacotta-base` from now on. This
+  repository no longer builds it (`Containerfile.base` and its
+  `[[tool.sdlc.images]]` entry are gone) and builds FROM its `:latest`. The app
+  image installs everything that is Acquacotta's itself: its locked Python
+  packages, its Apache config, and the gunicorn and mcp units it enables
+  (a2186).
 - CI: a release dispatch takes optional `item` and `includes` inputs (sdlc 0.23.0), so a release PR carries its work-item id and lists the items it ships.
 
 ### Fixed
