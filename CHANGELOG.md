@@ -14,7 +14,8 @@ All notable changes to this project are documented here. The format follows
   `[[tool.sdlc.images]]` entry are gone) and builds FROM its `:latest`. The app
   image installs everything that is Acquacotta's itself: its locked Python
   packages, its Apache config, and the gunicorn and mcp units it enables
-  (a2186).
+  (a2186). The boot gate now fails unless httpd, gunicorn and mcp are all
+  enabled, and the published image's boot check waits for mcp too.
 - CI: a release dispatch takes optional `item` and `includes` inputs (sdlc 0.23.0), so a release PR carries its work-item id and lists the items it ships.
 
 ### Fixed

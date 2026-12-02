@@ -127,7 +127,7 @@ image = "quay.io/crunchtools/acquacotta"
 # The published digest boots under systemd with both units up. The full gate
 # (/ answers 200, gunicorn never restarted) is `app-boot` below.
 boot = "systemd"
-boot-units = "gunicorn httpd"
+boot-units = "gunicorn httpd mcp"
 boot-env = """
 FLASK_SECRET_KEY=gate-only
 FLASK_HOST=127.0.0.1

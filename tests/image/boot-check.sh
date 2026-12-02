@@ -9,6 +9,15 @@
 # catch the one moment between restarts and pass.
 set -euo pipefail
 
+# Production boots these units because the image enables them, but the gate
+# starts gunicorn and mcp by hand below; without this a missing `systemctl
+# enable` would still pass.
+enabled=$(systemctl is-enabled httpd gunicorn mcp | tr '\n' ' ' || true)
+if [ "$enabled" != "enabled enabled enabled " ]; then
+    echo "boot gate FAILED: httpd/gunicorn/mcp enabled: $enabled" >&2
+    exit 1
+fi
+
 # The gate cannot pass -e to the container, so the units get production's one
 # required variable from the manager, then start afresh: stop, flush the
 # failures and restart count left by booting without it, start.

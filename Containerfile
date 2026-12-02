@@ -61,6 +61,9 @@ RUN python3 -c "import plugin_registry, storage_api, sheets_storage, json_storag
 # external reverse proxy), and the systemd units for gunicorn and the FastMCP
 # server. The base enables httpd; systemd starts all three on boot.
 COPY static/acquacotta-http.conf /etc/httpd/conf.d/acquacotta.conf
+# Plain HTTP only. The base removes these too; removing them here keeps this
+# image right whatever base it lands on.
+RUN rm -f /etc/httpd/conf.d/ssl.conf /etc/httpd/conf.d/welcome.conf
 COPY static/gunicorn.service /etc/systemd/system/gunicorn.service
 COPY static/mcp.service /etc/systemd/system/mcp.service
 RUN systemctl enable gunicorn mcp
