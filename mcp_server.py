@@ -31,6 +31,7 @@ import rt_plugin
 import settings_plugin
 import sheets_storage
 import todos_plugin
+import travel_plugin
 
 # OAuth scopes needed to exchange a refresh token for Drive access.
 SCOPES = [
@@ -53,6 +54,7 @@ plugin_registry.register("extension", "settings", settings_plugin, settings_plug
 plugin_registry.register("extension", "todos", todos_plugin, todos_plugin.PLUGIN_METADATA)
 plugin_registry.register("extension", "discussions", discussions_plugin, discussions_plugin.PLUGIN_METADATA)
 plugin_registry.register("extension", "rt", rt_plugin, rt_plugin.PLUGIN_METADATA)
+plugin_registry.register("extension", "travel", travel_plugin, travel_plugin.PLUGIN_METADATA)
 plugin_registry.activate_storage("json-google-drive")
 
 mcp = FastMCP(
@@ -63,7 +65,8 @@ mcp = FastMCP(
         "list_todos/create_todo/complete_todo/update_todo to manage tasks, "
         "list_discussions/create_discussion/mark_discussed to manage conversations to have "
         "with people, list_tickets/get_ticket to read the caller's Request Tracker tickets "
-        "(and reply/comment/set status on them), get_pomodoros/get_time_summary to read "
+        "(and reply/comment/set status on them), travel_summary/list_trips/create_trip/"
+        "add_itinerary_item/travel_history to manage trips, get_pomodoros/get_time_summary to read "
         "tracked time, and get_settings/update_settings (plus get_rt_config/set_rt_config) to "
         "change the caller's preferences. All calls act only on the authenticated user's data."
     ),

@@ -16,7 +16,7 @@
 
     // IndexedDB configuration
     const DB_NAME = 'acquacotta';
-    const DB_VERSION = 7;  // Bumped for the ui_state store
+    const DB_VERSION = 8;  // Bumped for the trips and travel_history stores
 
     // Debounce window before a local change is pushed to the cloud backend.
     const DISCUSSION_SYNC_DEBOUNCE_MS = 2000;
@@ -37,6 +37,8 @@
         TICKETS: 'tickets',
         TICKET_HISTORY: 'ticket_history',
         SOCIAL_CACHE: 'social_cache',
+        TRIPS: 'trips',
+        TRAVEL_HISTORY: 'travel_history',
         UI_STATE: 'ui_state'
     };
 
@@ -55,6 +57,10 @@
         { name: STORES.TODOS, keyPath: 'id', indexes: ['list_id', 'status'] },
         { name: STORES.TODO_LISTS, keyPath: 'id' },
         { name: STORES.DISCUSSIONS, keyPath: 'id', indexes: ['person', 'status'] },
+        // A trip holds its itinerary rows. The history is the server's log plus,
+        // until the next sync replaces them, this device's own pending entries.
+        { name: STORES.TRIPS, keyPath: 'id', indexes: ['start_date', 'status'] },
+        { name: STORES.TRAVEL_HISTORY, keyPath: 'id', indexes: ['trip_id'] },
         { name: STORES.TICKETS, keyPath: 'id', indexes: ['queue', 'status'], cache: true },
         // Read-through records: { id, value, cached_at } (see readThrough)
         { name: STORES.TICKET_HISTORY, keyPath: 'id', cache: true },
@@ -939,6 +945,7 @@
                     this.syncToSheets();
                     // Flush any discussion edits made while offline (they're pending).
                     if (this._discussionSyncPending) this.syncDiscussionsToCloud();
+                    if (this._travelSyncPending) this.syncTravelToCloud();
                 }
             });
 
@@ -2134,6 +2141,139 @@
                 return true;
             } catch (e) {
                 console.error('Discussion refresh check failed:', e);
+                return false;
+            }
+        },
+
+        // Travel (trips with their itinerary; see travel_plugin.py)
+
+        getTrips: async function() {
+            const trips = await getAllFromStore(STORES.TRIPS);
+            return trips.sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999')
+                || (a.name || '').localeCompare(b.name || ''));
+        },
+
+        getTrip: async function(id) {
+            return getFromStore(STORES.TRIPS, id);
+        },
+
+        // Create or replace a whole trip (its itinerary included) and log the change
+        // locally. The server writes the real history entry when the sync lands.
+        saveTrip: async function(trip) {
+            const before = await getFromStore(STORES.TRIPS, trip.id);
+            const now = new Date().toISOString();
+            const record = { status: 'planned', on_family_calendar: true, items: [], ...trip,
+                id: trip.id || generateUUID(), created_at: trip.created_at || now, updated_at: now };
+            await putInStore(STORES.TRIPS, record);
+            await this._logTravelChange(before ? 'update' : 'create', before, record);
+            this._debounceTravelSync();
+            return record;
+        },
+
+        deleteTrip: async function(id) {
+            const before = await getFromStore(STORES.TRIPS, id);
+            if (!before) return { status: 'ok' };
+            await deleteFromStore(STORES.TRIPS, id);
+            await this._logTravelChange('delete', before, null);
+            this._debounceTravelSync();
+            return { status: 'ok' };
+        },
+
+        getTravelHistory: async function(tripId) {
+            const entries = await getAllFromStore(STORES.TRAVEL_HISTORY);
+            return entries.filter(e => !tripId || e.trip_id === tripId)
+                .sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+        },
+
+        // The same shape as the server's entries (travel_plugin._append_history),
+        // marked pending; works signed out, where it is the only history there is.
+        _logTravelChange: async function(action, before, after) {
+            const trip = after || before;
+            const changes = action === 'update' ? global.AcquacottaUtils.diffTrip(before, after) : [];
+            if (action === 'update' && !changes.length) return;
+            await putInStore(STORES.TRAVEL_HISTORY, {
+                id: generateUUID(), at: new Date().toISOString(), source: 'this device', pending: true,
+                action, trip_id: trip.id, trip_name: trip.name || '', changes,
+                snapshot: action === 'update' ? null : trip
+            });
+        },
+
+        _replaceTravelHistory: async function(history) {
+            const local = await getAllFromStore(STORES.TRAVEL_HISTORY);
+            await bulkDelete(STORES.TRAVEL_HISTORY, local.map(e => e.id));
+            await bulkPut({ [STORES.TRAVEL_HISTORY]: history || [] });
+        },
+
+        _travelSyncTimer: null,
+        _travelSyncFailures: 0,
+
+        _debounceTravelSync: function() {
+            if (this._travelSyncTimer) clearTimeout(this._travelSyncTimer);
+            if (!authStatus || !authStatus.logged_in) return;
+            this._travelSyncPending = true;
+            if (!isOnline) return;
+            this._travelSyncTimer = setTimeout(() => this.syncTravelToCloud(), DISCUSSION_SYNC_DEBOUNCE_MS);
+        },
+
+        syncTravelToCloud: async function() {
+            this._travelSyncTimer = null;
+            if (!authStatus || !authStatus.logged_in || !isOnline) return;
+            try {
+                const trips = await getAllFromStore(STORES.TRIPS);
+                const res = await authenticatedFetch('/api/travel/sync', {
+                    method: 'POST',
+                    body: JSON.stringify({ trips })
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const payload = await res.json();
+                // The server's log replaces the pending local entries it now covers.
+                await this._replaceTravelHistory(payload.history);
+                this._lastTravelSignature = this._travelSignature(trips);
+                if (!this._travelSyncTimer) this._travelSyncPending = false;
+                this._travelSyncFailures = 0;
+            } catch (e) {
+                this._travelSyncFailures = (this._travelSyncFailures || 0) + 1;
+                const delay = global.AcquacottaUtils.syncRetryDelay(this._travelSyncFailures);
+                console.error(`Travel sync to cloud failed, retrying in ${Math.round(delay / 1000)}s:`, e);
+                if (!this._travelSyncTimer) {
+                    this._travelSyncTimer = setTimeout(() => this.syncTravelToCloud(), delay);
+                }
+            }
+        },
+
+        _travelSignature: function(trips) {
+            const rows = trips.map(t => { const { updated_at, created_at, ...rest } = t; return rest; })
+                .sort((a, b) => (a.id < b.id ? -1 : 1));
+            return JSON.stringify(rows);
+        },
+
+        seedTravelSignature: async function() {
+            this._lastTravelSignature = this._travelSignature(await getAllFromStore(STORES.TRIPS));
+        },
+
+        // Pull the cloud copy (trips and history). With `onlyIfChanged`, skip the
+        // write when the trips match the last known signature (the 30s poll).
+        loadTravelFromCloud: async function({ onlyIfChanged = false } = {}) {
+            if (!authStatus || !authStatus.logged_in || !isOnline) return false;
+            if (this._travelSyncPending) return false;  // don't clobber an unsynced local edit
+            try {
+                const res = await authenticatedFetch('/api/travel/sync');
+                if (!res.ok) return false;
+                if (this._travelSyncPending) return false;
+                const payload = await res.json();
+                const remote = payload.trips || [];
+                const sig = this._travelSignature(remote);
+                if (onlyIfChanged && sig === this._lastTravelSignature) return false;
+                const local = await getAllFromStore(STORES.TRIPS);
+                if (this._travelSyncPending) return false;
+                const remoteIds = new Set(remote.map(t => t.id));
+                await bulkDelete(STORES.TRIPS, local.filter(t => !remoteIds.has(t.id)).map(t => t.id));
+                await bulkPut({ [STORES.TRIPS]: remote });
+                await this._replaceTravelHistory(payload.history);
+                this._lastTravelSignature = sig;
+                return true;
+            } catch (e) {
+                console.error('Travel load from cloud failed:', e);
                 return false;
             }
         },

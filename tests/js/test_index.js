@@ -9,7 +9,7 @@ const {
     run, navOrder, listOrder, savedTabOrders, focusedTab, activeView, labels, panelHome, panelHidden,
 } = require('./index_harness/harness');
 
-const DEFAULT_ORDER = ['timer', 'reports', 'history', 'todos', 'discussions', 'rt', 'social', 'settings'];
+const DEFAULT_ORDER = ['timer', 'reports', 'history', 'todos', 'discussions', 'travel', 'rt', 'social', 'settings'];
 
 const tests = [];
 const test = (name, cfg, fn) => tests.push({ name, cfg, fn });
@@ -18,7 +18,7 @@ test('saved tab_order is applied to the nav, missing tabs slotted in', {
     settings: { tab_order: ['settings', 'todos', 'timer'] },
 }, async ({ page }) => {
     // Each missing tab lands after its nearest earlier default neighbour.
-    const expected = ['settings', 'todos', 'discussions', 'rt', 'social', 'timer', 'reports', 'history'];
+    const expected = ['settings', 'todos', 'discussions', 'travel', 'rt', 'social', 'timer', 'reports', 'history'];
     assert.deepEqual(await navOrder(page), expected);
     const names = await labels(page);
     assert.deepEqual(await listOrder(page), expected.map(v => names[v]));
@@ -35,7 +35,7 @@ test('moveTab swaps neighbours, re-renders and saves; out-of-range is a no-op', 
     assert.deepEqual(await listOrder(page), expected.map(v => names[v]));
     assert.deepEqual(await savedTabOrders(page), [expected]);
 
-    await page.evaluate(() => { moveTab(0, -1); moveTab(7, 1); });
+    await page.evaluate(() => { moveTab(0, -1); moveTab(8, 1); });
     assert.deepEqual(await savedTabOrders(page), [expected], 'no extra save');
     assert.equal(await page.$eval('#tab-order-list .tab-order-item:first-child button', b => b.disabled), true);
 });
@@ -58,7 +58,7 @@ test('drag-and-drop puts the dragged tab at the drop target index', {}, async ({
         fire(rows()[3], 'drop');
         fire(rows()[0], 'dragend');
     });
-    const expected = ['reports', 'history', 'todos', 'timer', 'discussions', 'rt', 'social', 'settings'];
+    const expected = ['reports', 'history', 'todos', 'timer', 'discussions', 'travel', 'rt', 'social', 'settings'];
     assert.deepEqual(await navOrder(page), expected);
     assert.deepEqual(await savedTabOrders(page), [expected]);
     assert.equal(await page.$$eval('#tab-order-list .dragging, #tab-order-list .drag-over', els => els.length), 0);
@@ -94,7 +94,7 @@ test('hidden tabs are marked in the tab order list', {
 
 test('arrow keys follow the custom order and skip hidden tabs', {
     settings: {
-        tab_order: ['history', 'timer', 'discussions', 'todos', 'settings', 'reports', 'social', 'rt'],
+        tab_order: ['history', 'timer', 'discussions', 'todos', 'settings', 'reports', 'social', 'travel', 'rt'],
         plugin_state_discussions: false,
     },
 }, async ({ page }) => {
@@ -120,7 +120,7 @@ test('arrow keys follow the custom order and skip hidden tabs', {
 });
 
 test('arrow keys pick up a reorder made after load', {}, async ({ page }) => {
-    await page.evaluate(() => moveTab(7, -1)); // settings before social
+    await page.evaluate(() => moveTab(8, -1)); // settings before social
     await page.focus('#tab-social');
     await page.keyboard.press('ArrowLeft');
     assert.equal(await focusedTab(page), 'settings');

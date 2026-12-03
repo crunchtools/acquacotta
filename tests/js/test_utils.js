@@ -555,6 +555,55 @@ describe('buildRTConfigPayload', function() {
     });
 });
 
+describe('diffTrip', function() {
+    var item = { id: 'i1', date: '2027-04-22', event: 'Arrive', city: 'Cleveland' };
+    var trip = { id: 't1', name: 'Fool\'s Ride', room: '', items: [item], updated_at: 'a' };
+
+    it('should report a changed trip field and ignore updated_at', function() {
+        var after = Object.assign({}, trip, { room: '707', updated_at: 'b' });
+        expect(utils.diffTrip(trip, after)).toEqual([{ path: ['room'], before: '', after: '707' }]);
+    });
+
+    it('should report one change for an edited itinerary field', function() {
+        var after = Object.assign({}, trip, { items: [Object.assign({}, item, { city: 'Akron' })] });
+        expect(utils.diffTrip(trip, after)).toEqual([{ path: ['items', 'i1', 'city'], before: 'Cleveland', after: 'Akron' }]);
+    });
+
+    it('should report added and removed rows whole', function() {
+        var added = { id: 'i2', event: 'Depart' };
+        var changes = utils.diffTrip(trip, Object.assign({}, trip, { items: [added] }));
+        expect(changes).toEqual([
+            { path: ['items', 'i2'], before: null, after: added },
+            { path: ['items', 'i1'], before: item, after: null }
+        ]);
+    });
+
+    it('should find nothing when nothing changed', function() {
+        expect(utils.diffTrip(trip, JSON.parse(JSON.stringify(trip)))).toEqual([]);
+    });
+});
+
+describe('formatTripDates', function() {
+    it('should collapse the month and year when they are shared', function() {
+        expect(utils.formatTripDates('2027-04-22', '2027-04-25')).toBe('Apr 22 – 25, 2027');
+        expect(utils.formatTripDates('2027-04-30', '2027-05-02')).toBe('Apr 30 – May 2, 2027');
+        expect(utils.formatTripDates('2026-12-30', '2027-01-02')).toBe('Dec 30, 2026 – Jan 2, 2027');
+    });
+
+    it('should show a single day, or nothing without a start', function() {
+        expect(utils.formatTripDates('2027-04-22', null)).toBe('Apr 22, 2027');
+        expect(utils.formatTripDates('2027-04-22', '2027-04-22')).toBe('Apr 22, 2027');
+        expect(utils.formatTripDates(null, '2027-04-22')).toBe('');
+    });
+});
+
+describe('tripTotal', function() {
+    it('should sum costs to the cent and skip blanks', function() {
+        expect(utils.tripTotal({ items: [{ cost: 100.1 }, { cost: null }, { cost: 20.2 }] })).toBe(120.3);
+        expect(utils.tripTotal({})).toBe(0);
+    });
+});
+
 // Test runner: executes every registered suite and renders pass/fail output.
 
 function runAllTests() {

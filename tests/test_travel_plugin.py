@@ -1,0 +1,288 @@
+"""Tests for the Travel plugin: validation, server-side history, summary and calendar."""
+
+import asyncio
+import copy
+import json
+import uuid
+from datetime import date
+
+import pytest
+
+import travel_plugin as tp
+
+
+class FakeTransport:
+    """The plugin folder in Drive, as one in-memory file."""
+
+    def __init__(self, state):
+        self.state = state
+
+    def download_file(self, filename):
+        return self.state["files"].get(filename)
+
+    def upload_file(self, filename, content):
+        self.state["files"][filename] = content
+
+
+@pytest.fixture
+def store(monkeypatch):
+    """Drive I/O replaced by an in-memory file; ``store["doc"]`` is the parsed document."""
+    state = {"files": {}}
+    monkeypatch.setattr(tp.plugin_common, "config_transport", lambda service, folder, plugin_id: FakeTransport(state))
+
+    class View(dict):
+        def __getitem__(self, key):
+            if key == "doc":
+                raw = state["files"].get(tp.TRAVEL_FILE)
+                return json.loads(raw) if raw else tp._empty_doc()
+            return super().__getitem__(key)
+
+    return View()
+
+
+def _trip(**overrides):
+    trip = {"id": str(uuid.uuid4()), "name": "Fool's Ride", "start_date": "2027-04-22", "end_date": "2027-04-25"}
+    trip.update(overrides)
+    return trip
+
+
+def _item(**overrides):
+    item = {"id": str(uuid.uuid4()), "date": "2027-04-22", "event": "Arrive", "city": "Cleveland"}
+    item.update(overrides)
+    return item
+
+
+class TestValidation:
+    def test_clean_trip_fills_defaults_and_drops_unknown_fields(self):
+        clean = tp.clean_trip(_trip(bogus="x"))
+        assert clean["status"] == "planned"
+        assert clean["room"] == "" and clean["items"] == []
+        assert clean["on_family_calendar"] is True
+        assert "bogus" not in clean
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"id": "not-a-uuid"},
+            {"name": "  "},
+            {"status": "maybe"},
+            {"start_date": "2027-02-30"},
+            {"start_date": "2027-04-25", "end_date": "2027-04-22"},
+            {"notes": 5},
+            {"items": "nope"},
+        ],
+    )
+    def test_clean_trip_rejects(self, overrides):
+        with pytest.raises(ValueError):
+            tp.clean_trip(_trip(**overrides))
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"event": "Teleport"},
+            {"time": "25:00"},
+            {"map": "javascript:alert(1)"},
+            {"cost": "12"},
+            {"cost": True},
+        ],
+    )
+    def test_clean_item_rejects(self, overrides):
+        with pytest.raises(ValueError):
+            tp.clean_item(_item(**overrides))
+
+    def test_clean_item_rounds_cost_and_keeps_https_map(self):
+        clean = tp.clean_item(_item(cost=12.345, map="https://maps.example.com/x", time="09:30"))
+        assert clean["cost"] == 12.35
+        assert clean["map"] == "https://maps.example.com/x"
+
+    def test_duplicate_item_ids_rejected(self):
+        item = _item()
+        with pytest.raises(ValueError):
+            tp.clean_trip(_trip(items=[item, dict(item)]))
+
+    def test_sync_payload_ignores_client_history(self):
+        trips = tp.validate_sync_payload({"trips": [_trip()], "history": [{"forged": True}]})
+        assert len(trips) == 1
+
+    def test_sync_payload_rejects_duplicate_trip_ids(self):
+        trip = _trip()
+        with pytest.raises(ValueError):
+            tp.validate_sync_payload({"trips": [trip, dict(trip)]})
+
+
+class TestHistory:
+    def test_create_update_delete_are_recorded_and_chained(self, store):
+        trip = tp.clean_trip(_trip())
+        tp.save_trips(None, "f", [trip], "web")
+        changed = {**trip, "room": "707", "items": [tp.clean_item(_item())]}
+        tp.save_trips(None, "f", [changed], "web")
+        history = tp.save_trips(None, "f", [], "mcp")
+
+        assert [e["action"] for e in history] == ["create", "update", "delete"]
+        assert history[0]["snapshot"]["name"] == "Fool's Ride"
+        paths = [c["path"] for c in history[1]["changes"]]
+        assert ["room"] in paths
+        assert any(p[0] == "items" and len(p) == 2 for p in paths)
+        assert history[2]["snapshot"]["room"] == "707"  # a deleted trip is kept whole
+        assert history[2]["source"] == "mcp"
+        assert tp.verify_history(history) is None
+
+    def test_no_change_writes_nothing(self, store):
+        trip = tp.clean_trip(_trip())
+        tp.save_trips(None, "f", [trip], "web")
+        before = store["doc"]
+        tp.save_trips(None, "f", [{**trip, "updated_at": "2030-01-01T00:00:00+00:00"}], "web")
+        assert store["doc"] == before
+
+    def test_client_cannot_remove_history(self, store):
+        trip = tp.clean_trip(_trip())
+        tp.save_trips(None, "f", [trip], "web")
+        trips = tp.validate_sync_payload({"trips": [{**trip, "room": "1"}], "history": []})
+        history = tp.save_trips(None, "f", trips, "web")
+        assert len(history) == 2
+
+    def test_tampering_breaks_the_chain(self, store):
+        trip = tp.clean_trip(_trip())
+        tp.save_trips(None, "f", [trip], "web")
+        history = tp.save_trips(None, "f", [{**trip, "room": "707"}], "web")
+        history[0]["trip_name"] = "Edited by hand"
+        assert tp.verify_history(history) == 0
+        assert tp.verify_history(history[1:]) == 0  # a dropped entry breaks the link too
+
+    def test_item_field_change_is_one_precise_change(self):
+        item = tp.clean_item(_item())
+        old = tp.clean_trip(_trip(items=[item]))
+        new = copy.deepcopy(old)
+        new["items"][0]["city"] = "Akron"
+        [(action, _trip_rec, changes)] = tp.diff_trips([old], [new])
+        assert action == "update"
+        assert changes == [{"path": ["items", item["id"], "city"], "before": "Cleveland", "after": "Akron"}]
+
+
+class TestQueries:
+    def test_upcoming_summary(self):
+        today = date(2027, 4, 1)
+        trips = [
+            tp.clean_trip(_trip(name="Past", start_date="2027-01-01", end_date="2027-01-03")),
+            tp.clean_trip(
+                _trip(room="707", parking="3B North", airport="CLE", items=[_item(cost=100), _item(cost=20.5)])
+            ),
+            tp.clean_trip(_trip(name="Cancelled", status="cancelled")),
+            tp.clean_trip(_trip(name="Someday", start_date=None, end_date=None)),
+        ]
+        summary = tp.upcoming_summary(trips, today)
+        assert [s["name"] for s in summary] == ["Fool's Ride", "Someday"]
+        assert summary[0]["days_until"] == 21
+        assert summary[0]["room"] == "707" and summary[0]["parking"] == "3B North"
+        assert summary[0]["total_cost"] == 120.5
+
+    def test_query_trips_text_search_reaches_itinerary(self, store):
+        tp.save_trips(None, "f", [tp.clean_trip(_trip(items=[_item(city="Reykjavik")])), tp.clean_trip(_trip())], "web")
+        assert len(tp.query_trips(None, "f", q="reykjavik")) == 1
+
+    def test_history_for_one_trip_newest_first(self, store):
+        a, b = tp.clean_trip(_trip()), tp.clean_trip(_trip(name="Other"))
+        tp.save_trips(None, "f", [a, b], "web")
+        history = tp.save_trips(None, "f", [{**a, "room": "9"}, b], "web")
+        entries = tp.history_for(history, a["id"])
+        assert [e["action"] for e in entries] == ["update", "create"]
+
+
+class TestMutations:
+    def test_add_modify_remove_trip_and_items(self, store):
+        trip = tp.add_trip(None, "f", {"name": "Boston", "start_date": "2027-05-01"})
+        item = tp.add_item(None, "f", trip["id"], {"date": "2027-05-01", "event": "Depart", "time": "07:15"})
+        assert tp.modify_item(None, "f", trip["id"], item["id"], {"city": "CLE", "cost": None})["city"] == "CLE"
+        assert tp.modify_trip(None, "f", trip["id"], {"room": "707", "name": None})["name"] == "Boston"
+        assert tp.remove_item(None, "f", trip["id"], item["id"]) is True
+        assert tp.remove_trip(None, "f", trip["id"]) is True
+        actions = [e["action"] for e in store["doc"]["history"]]
+        assert actions == ["create", "update", "update", "update", "update", "delete"]
+        assert all(e["source"] == "mcp" for e in store["doc"]["history"])
+
+    def test_missing_ids_write_nothing(self, store):
+        missing = str(uuid.uuid4())
+        assert tp.modify_trip(None, "f", missing, {"room": "1"}) is None
+        assert tp.add_item(None, "f", missing, {"date": "2027-05-01"}) is None
+        assert tp.remove_trip(None, "f", missing) is False
+        assert store["doc"]["history"] == []
+
+    def test_invalid_update_raises_and_writes_nothing(self, store):
+        trip = tp.add_trip(None, "f", {"name": "Boston"})
+        with pytest.raises(ValueError):
+            tp.modify_trip(None, "f", trip["id"], {"status": "teleported"})
+        assert len(store["doc"]["history"]) == 1
+
+
+class TestCalendar:
+    def test_trip_and_flight_events(self):
+        trip = tp.clean_trip(
+            _trip(
+                destination="Cleveland, OH",
+                room="707",
+                parking="3B North",
+                items=[_item(time="14:05"), _item(event="Activity"), _item(event="Depart", date="2027-04-25")],
+            )
+        )
+        ics = tp.build_ics([trip])
+        assert ics.startswith("BEGIN:VCALENDAR\r\n") and ics.endswith("END:VCALENDAR\r\n")
+        assert "DTSTART;VALUE=DATE:20270422" in ics
+        assert "DTEND;VALUE=DATE:20270426" in ics  # exclusive end, the day after
+        assert "SUMMARY:Fool's Ride (Cleveland\\, OH)" in ics
+        assert "Room: 707\\nParking: 3B North" in ics
+        assert "DTSTART:20270422T140500" in ics
+        assert ics.count("BEGIN:VEVENT") == 3  # the trip, Arrive and Depart, not Activity
+
+    def test_excluded_trips(self):
+        trips = [
+            tp.clean_trip(_trip(status="cancelled")),
+            tp.clean_trip(_trip(on_family_calendar=False)),
+            tp.clean_trip(_trip(start_date=None, end_date=None)),
+        ]
+        assert "BEGIN:VEVENT" not in tp.build_ics(trips)
+
+    def test_long_lines_fold_at_75_octets(self):
+        ics = tp.build_ics([tp.clean_trip(_trip(name="Ü" * 100))])
+        assert all(len(line.encode()) <= 75 for line in ics.split("\r\n"))
+
+
+class TestMcpTools:
+    @pytest.fixture
+    def tools(self, store):
+        from fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        tp.register_mcp_tools(mcp, lambda: {"service": None, "folder_id": "f", "email": "x@example.com"})
+
+        def call(tool, **kwargs):
+            result = asyncio.run(mcp.call_tool(tool, kwargs))
+            return result.structured_content.get("result", result.structured_content)
+
+        return call
+
+    def test_round_trip(self, tools):
+        trip = tools("create_trip", name="Fool's Ride", start_date="2027-04-22", end_date="2027-04-25", room="707")
+        tools("add_itinerary_item", trip_id=trip["id"], date="2027-04-22", event="Arrive", city="Cleveland")
+        tools("update_trip", trip_id=trip["id"], parking="3B North")
+        [summary] = tools("travel_summary")
+        assert summary["room"] == "707" and summary["parking"] == "3B North"
+        history = tools("travel_history", trip_id=trip["id"])
+        assert history["chain_intact"] is True
+        assert [e["action"] for e in history["entries"]] == ["update", "update", "create"]
+
+    def test_errors_are_tool_errors(self, tools):
+        from fastmcp.exceptions import ToolError
+
+        with pytest.raises(ToolError):
+            tools("create_trip", name="x", status="maybe")
+        with pytest.raises(ToolError):
+            tools("delete_trip", trip_id=str(uuid.uuid4()))
+
+
+def test_unreadable_file_reads_empty_and_bad_trips_are_dropped(store, monkeypatch):
+    good = tp.clean_trip(_trip())
+    state = {"files": {tp.TRAVEL_FILE: json.dumps({"trips": [good, {"id": "x"}], "history": "junk"})}}
+    monkeypatch.setattr(tp.plugin_common, "config_transport", lambda *a: FakeTransport(state))
+    assert tp.read_travel(None, "f") == {"trips": [good], "history": []}
+    state["files"][tp.TRAVEL_FILE] = "{not json"
+    assert tp.read_travel(None, "f") == tp._empty_doc()

@@ -31,7 +31,7 @@ TAB_PLUGINS = [p for p in plugin_registry.list_plugins() if p.get("has_tab")]
 
 
 def test_tab_plugins_are_found():
-    assert {"todos", "discussions", "rt", "social"} <= {p["id"] for p in TAB_PLUGINS}
+    assert {"todos", "discussions", "travel", "rt", "social"} <= {p["id"] for p in TAB_PLUGINS}
 
 
 @pytest.mark.parametrize("plugin", TAB_PLUGINS, ids=lambda p: p["id"])

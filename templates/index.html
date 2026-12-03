@@ -370,6 +370,44 @@
         }
         .todo-completed-header:hover { color: var(--text-primary); }
         .todo-notes-preview { font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 400px; }
+        /* Travel */
+        .travel-card .todo-title { display: flex; justify-content: space-between; gap: 0.5rem; }
+        .travel-when { font-size: 0.8rem; color: var(--success); white-space: nowrap; font-weight: 500; }
+        .travel-facts {
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+            gap: 0.5rem 1rem; background: var(--bg-secondary); border-radius: 8px;
+            padding: 0.75rem 1rem; margin-bottom: 1rem;
+        }
+        .travel-fact { min-width: 0; }
+        .travel-fact span { display: block; font-size: 0.7rem; text-transform: uppercase; color: var(--text-secondary); letter-spacing: 0.04em; }
+        .travel-fact div { word-break: break-word; }
+        .travel-trip-head { display: flex; align-items: flex-start; gap: 0.75rem; margin-bottom: 1rem; flex-wrap: wrap; }
+        .travel-trip-head h3 { margin: 0; }
+        .travel-trip-head .travel-sub { color: var(--text-secondary); font-size: 0.875rem; }
+        .travel-trip-head .travel-head-actions { margin-left: auto; display: flex; gap: 0.5rem; }
+        .travel-section-head { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.5rem; }
+        .travel-section-head h3 { margin: 0; font-size: 1rem; }
+        .travel-section-head .travel-total { color: var(--text-secondary); font-size: 0.875rem; }
+        .travel-section-head button { margin-left: auto; }
+        .travel-day { font-size: 0.8rem; color: var(--text-secondary); margin: 0.75rem 0 0.25rem; font-weight: 600; }
+        .travel-event {
+            display: inline-block; font-size: 0.7rem; padding: 0.15rem 0.5rem; border-radius: 4px;
+            font-weight: 600; background: var(--bg-tertiary); color: var(--text-primary); margin-right: 0.4rem;
+        }
+        .travel-status { font-size: 0.7rem; text-transform: uppercase; color: var(--text-secondary); }
+        .travel-history { margin-top: 1.5rem; }
+        .travel-history > summary { cursor: pointer; color: var(--text-secondary); font-size: 0.875rem; }
+        .travel-history-entry { font-size: 0.8rem; padding: 0.5rem 0; border-bottom: 1px solid var(--bg-tertiary); }
+        .travel-history-entry .travel-history-when { color: var(--text-secondary); }
+        .travel-history-entry ul { margin: 0.25rem 0 0 1rem; padding: 0; }
+        .travel-history-entry del { color: var(--text-secondary); }
+        .travel-danger { margin-top: 1.5rem; }
+        .travel-check { display: flex; align-items: center; gap: 0.5rem; }
+        .travel-check input { width: auto; }
+        @media (max-width: 480px) {
+            .travel-trip-head .travel-head-actions { margin-left: 0; width: 100%; }
+            .travel-facts { grid-template-columns: 1fr 1fr; }
+        }
         .discussion-person { font-weight: 600; color: var(--accent); margin-right: 0.4rem; }
 
         /* Weekly Overview */
@@ -783,6 +821,7 @@
             <button data-view="history" role="tab" aria-selected="false" aria-controls="history-view" id="tab-history" tabindex="-1" title="Browse and edit your pomodoro history">History</button>
             <button data-view="todos" role="tab" aria-selected="false" aria-controls="todos-view" id="tab-todos" tabindex="-1" title="Manage your to-do lists and tasks">To-do</button>
             <button data-view="discussions" role="tab" aria-selected="false" aria-controls="discussions-view" id="tab-discussions" tabindex="-1" title="Track conversations to have with people, by person">Discussions</button>
+            <button data-view="travel" role="tab" aria-selected="false" aria-controls="travel-view" id="tab-travel" tabindex="-1" title="Trips: dates, hotel, parking, itinerary, and a calendar the family can follow">Travel</button>
             <button data-view="rt" role="tab" aria-selected="false" aria-controls="rt-view" id="tab-rt" tabindex="-1" title="Your Request Tracker tickets, grouped by queue">Tickets</button>
             <button data-view="social" role="tab" aria-selected="false" aria-controls="social-view" id="tab-social" tabindex="-1" title="Share a link: AI-drafted posts per channel, scheduled through Postiz">Social</button>
             <button data-view="settings" role="tab" aria-selected="false" aria-controls="settings-view" id="tab-settings" tabindex="-1" title="Configure timer presets, breaks, and display options">Settings</button>
@@ -1103,6 +1142,194 @@
                     <button class="secondary copy-link" id="discussion-copy-link" onclick="copyCurrentLink(this)">Copy link</button>
                     <button class="secondary" data-cancel onclick="closeDiscussionEditModal()">Cancel</button>
                     <button class="primary" onclick="saveDiscussionEdit()">Save</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Travel View -->
+        <div id="travel-view" class="view" role="tabpanel" aria-labelledby="tab-travel">
+            <div class="todo-header">
+                <h2>Travel</h2>
+            </div>
+            <div id="travel-list-pane">
+                <div class="todo-lists-bar" id="travel-filter-bar">
+                    <button data-filter="upcoming" onclick="selectTravelFilter('upcoming')">Upcoming</button>
+                    <button data-filter="past" onclick="selectTravelFilter('past')">Past</button>
+                    <button data-filter="all" onclick="selectTravelFilter('all')">All</button>
+                </div>
+                <div class="todo-toolbar">
+                    <button class="primary" onclick="openTripForCreate()">+ Trip</button>
+                    <button class="secondary" onclick="downloadTravelCalendar()" style="margin-left: auto;" title="Download the upcoming trips as a calendar file">Calendar (.ics)</button>
+                </div>
+                <div id="travel-list-container"></div>
+            </div>
+            <div id="travel-trip-pane" hidden>
+                <div class="travel-trip-head">
+                    <button class="secondary" onclick="closeTrip()" aria-label="Back to trips">&larr;</button>
+                    <div>
+                        <h3 id="travel-trip-name"></h3>
+                        <div class="travel-sub" id="travel-trip-sub"></div>
+                    </div>
+                    <div class="travel-head-actions">
+                        <button class="secondary" onclick="editCurrentTrip()">Edit trip</button>
+                    </div>
+                </div>
+                <div class="travel-facts" id="travel-trip-facts"></div>
+                <div class="travel-section-head">
+                    <h3>Itinerary</h3>
+                    <span class="travel-total" id="travel-trip-total"></span>
+                    <button class="primary" onclick="openItemForCreate()" style="padding: 0.4rem 0.9rem; font-size: 0.875rem;">+ Item</button>
+                </div>
+                <div id="travel-itinerary"></div>
+                <details class="travel-history" id="travel-history">
+                    <summary>History (<span id="travel-history-count">0</span>)</summary>
+                    <div id="travel-history-list"></div>
+                </details>
+                <div class="travel-danger">
+                    <button class="secondary" onclick="deleteTripConfirm()">Delete trip</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Trip Edit Modal -->
+        <div class="modal-overlay" id="travel-trip-modal">
+            <div class="modal">
+                <h2 id="travel-trip-modal-title">Edit Trip</h2>
+                <input type="hidden" id="trip-edit-id">
+                <div class="form-group">
+                    <label for="trip-edit-name">Trip</label>
+                    <input type="text" id="trip-edit-name" placeholder="e.g. Fool's Ride">
+                </div>
+                <div class="form-group">
+                    <label for="trip-edit-start">Dates</label>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <input type="date" id="trip-edit-start" aria-label="Start date">
+                        <input type="date" id="trip-edit-end" aria-label="End date">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="trip-edit-destination">Destination</label>
+                    <input type="text" id="trip-edit-destination" placeholder="City, region">
+                </div>
+                <div class="form-group">
+                    <label for="trip-edit-hotel">Hotel</label>
+                    <input type="text" id="trip-edit-hotel">
+                </div>
+                <div class="form-group">
+                    <label for="trip-edit-room">Room</label>
+                    <input type="text" id="trip-edit-room" placeholder="Fill in at check-in">
+                </div>
+                <div class="form-group">
+                    <label for="trip-edit-airport">Airport</label>
+                    <input type="text" id="trip-edit-airport" placeholder="e.g. CLE">
+                </div>
+                <div class="form-group">
+                    <label for="trip-edit-parking">Parking spot</label>
+                    <input type="text" id="trip-edit-parking" placeholder="e.g. 3B North">
+                </div>
+                <details class="modal-more" id="trip-edit-more">
+                    <summary>More details</summary>
+                    <div class="form-group">
+                        <label for="trip-edit-status">Status</label>
+                        <select id="trip-edit-status">
+                            <option value="planned">Planned</option>
+                            <option value="booked">Booked</option>
+                            <option value="done">Done</option>
+                            <option value="cancelled">Cancelled</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="trip-edit-flight">Flight</label>
+                        <input type="text" id="trip-edit-flight" placeholder="Airline, flight numbers">
+                    </div>
+                    <div class="form-group">
+                        <label for="trip-edit-rental">Rental car</label>
+                        <input type="text" id="trip-edit-rental">
+                    </div>
+                    <div class="form-group">
+                        <label for="trip-edit-address">Hotel address</label>
+                        <input type="text" id="trip-edit-address">
+                    </div>
+                    <div class="form-group">
+                        <label for="trip-edit-confirmation">Hotel confirmation</label>
+                        <input type="text" id="trip-edit-confirmation">
+                    </div>
+                    <div class="form-group">
+                        <label for="trip-edit-purpose">Purpose</label>
+                        <input type="text" id="trip-edit-purpose" placeholder="Work, family, event…">
+                    </div>
+                    <div class="form-group">
+                        <label for="trip-edit-notes">Notes</label>
+                        <textarea id="trip-edit-notes" rows="3" style="resize: vertical;"></textarea>
+                    </div>
+                    <div class="form-group travel-check">
+                        <input type="checkbox" id="trip-edit-calendar">
+                        <label for="trip-edit-calendar">Show on the family calendar</label>
+                    </div>
+                </details>
+                <div class="modal-actions">
+                    <button class="secondary copy-link" id="trip-copy-link" onclick="copyCurrentLink(this)">Copy link</button>
+                    <button class="secondary" data-cancel onclick="closeTripModal()">Cancel</button>
+                    <button class="primary" onclick="saveTripEdit()">Save</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Itinerary Item Modal -->
+        <div class="modal-overlay" id="travel-item-modal">
+            <div class="modal">
+                <h2 id="travel-item-modal-title">Edit Itinerary Item</h2>
+                <input type="hidden" id="item-edit-id">
+                <div class="form-group">
+                    <label for="item-edit-event">Event</label>
+                    <select id="item-edit-event">
+                        <option>Arrive</option>
+                        <option>Depart</option>
+                        <option>Check In</option>
+                        <option>Check Out</option>
+                        <option>Rent Car</option>
+                        <option>Return Car</option>
+                        <option>Activity</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="item-edit-date">Date and time</label>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <input type="date" id="item-edit-date" aria-label="Date">
+                        <input type="time" id="item-edit-time" aria-label="Local time">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="item-edit-city">City</label>
+                    <input type="text" id="item-edit-city">
+                </div>
+                <div class="form-group">
+                    <label for="item-edit-country">Country</label>
+                    <input type="text" id="item-edit-country">
+                </div>
+                <div class="form-group">
+                    <label for="item-edit-description">Description</label>
+                    <input type="text" id="item-edit-description" placeholder="Flight, venue, what's happening">
+                </div>
+                <div class="form-group">
+                    <label for="item-edit-reservation">Reservation</label>
+                    <input type="text" id="item-edit-reservation" placeholder="Confirmation number">
+                </div>
+                <div class="form-group">
+                    <label for="item-edit-cost">Cost</label>
+                    <input type="number" id="item-edit-cost" step="0.01" min="0" inputmode="decimal">
+                </div>
+                <div class="form-group">
+                    <label for="item-edit-map">Map link</label>
+                    <input type="url" id="item-edit-map" placeholder="https://maps.google.com/…">
+                </div>
+                <div class="form-group">
+                    <label for="item-edit-notes">Notes</label>
+                    <textarea id="item-edit-notes" rows="2" style="resize: vertical;"></textarea>
+                </div>
+                <div class="modal-actions">
+                    <button class="secondary" data-cancel onclick="closeItemModal()">Cancel</button>
+                    <button class="primary" onclick="saveItemEdit()">Save</button>
                 </div>
             </div>
         </div>
@@ -2716,6 +2943,7 @@
             if (view === 'reports') loadReport();
             if (view === 'todos') loadTodos();
             if (view === 'discussions') { loadDiscussions(); refreshDiscussionsIfChanged(); }
+            if (view === 'travel') { loadTravel(); refreshTravelIfChanged(); }
             if (view === 'rt') { loadTickets(); refreshTickets(); }
             if (view === 'social') socialOnShow();
             if (view === 'settings') rtLoadConfigForm();
@@ -4674,7 +4902,7 @@
                     let countBadge = '';
                     if (isActive && plugin.has_counts) {
                         try {
-                            const counters = { todos: Storage.getTodos, discussions: Storage.getDiscussions, rt: Storage.getTickets };
+                            const counters = { todos: Storage.getTodos, discussions: Storage.getDiscussions, travel: Storage.getTrips, rt: Storage.getTickets };
                             const count = counters[plugin.id] ? (await counters[plugin.id]()).length : 0;
                             countBadge = `<span style="display: inline-block; padding: 0.125rem 0.5rem; border-radius: 4px; font-size: 0.75rem; background: var(--accent); color: white;">${count} items</span>`;
                         } catch (e) { /* offline */ }
@@ -8869,11 +9097,390 @@
             URL.revokeObjectURL(url);
         }
 
+        // ===== Travel =====
+        // Trips render from IndexedDB (offline-first) and push the whole list on
+        // change; the server diffs it into the history (travel_plugin.py). A trip
+        // opens in place of the list; its itinerary rows are edited in a modal.
+        let travelFilter = 'upcoming';
+        let travelCurrentTripId = null;
+        const TRAVEL_FIELD_LABELS = {
+            name: 'Name', start_date: 'Start', end_date: 'End', destination: 'Destination', status: 'Status',
+            hotel: 'Hotel', room: 'Room', hotel_address: 'Hotel address', hotel_confirmation: 'Hotel confirmation',
+            airport: 'Airport', parking: 'Parking', flight: 'Flight', rental_car: 'Rental car', purpose: 'Purpose',
+            notes: 'Notes', on_family_calendar: 'Family calendar', date: 'date', time: 'time', event: 'event',
+            city: 'city', country: 'country', map: 'map', reservation: 'reservation', cost: 'cost', description: 'description'
+        };
+
+        function travelToday() {
+            return AcquacottaUtils.getTodayString(appTimezone);
+        }
+
+        function tripIsUpcoming(t, today) {
+            if (t.status === 'cancelled' || t.status === 'done') return false;
+            const last = t.end_date || t.start_date;
+            return !last || last >= today;
+        }
+
+        function travelMoney(n) {
+            return n ? n.toLocaleString(undefined, { style: 'currency', currency: 'USD' }) : '';
+        }
+
+        function travelCountdown(t, today) {
+            if (!t.start_date) return '';
+            const days = Math.round((new Date(t.start_date) - new Date(today)) / 86400000);
+            if (days > 1) return `in ${days} days`;
+            if (days === 1) return 'tomorrow';
+            if (days === 0) return 'today';
+            return (t.end_date || t.start_date) >= today ? 'traveling' : '';
+        }
+
+        async function loadTravel() {
+            document.querySelectorAll('#travel-filter-bar button').forEach(b =>
+                b.classList.toggle('active', b.dataset.filter === travelFilter));
+            if (travelCurrentTripId) return renderTripDetail();
+            document.getElementById('travel-list-pane').hidden = false;
+            document.getElementById('travel-trip-pane').hidden = true;
+
+            const today = travelToday();
+            let trips = await Storage.getTrips();
+            if (travelFilter === 'upcoming') trips = trips.filter(t => tripIsUpcoming(t, today));
+            if (travelFilter === 'past') trips = trips.filter(t => !tripIsUpcoming(t, today)).reverse();
+
+            const container = document.getElementById('travel-list-container');
+            if (!trips.length) {
+                container.innerHTML = travelFilter === 'upcoming'
+                    ? '<div class="empty">No upcoming trips. Tap + Trip to plan one.</div>'
+                    : '<div class="empty">Nothing here yet.</div>';
+                return;
+            }
+            container.innerHTML = trips.map(t => renderTripCard(t, today)).join('');
+        }
+
+        function renderTripCard(t, today) {
+            const where = [AcquacottaUtils.formatTripDates(t.start_date, t.end_date), t.destination].filter(Boolean).join(' · ');
+            const facts = [];
+            if (t.hotel || t.room) facts.push(`<span>${escapeHtml([t.hotel, t.room && 'Room ' + t.room].filter(Boolean).join(' · '))}</span>`);
+            if (t.airport || t.parking) facts.push(`<span>${escapeHtml(['Parking', t.airport, t.parking].filter(Boolean).join(' '))}</span>`);
+            if (t.status !== 'planned') facts.push(`<span class="travel-status">${escapeHtml(t.status)}</span>`);
+            const total = AcquacottaUtils.tripTotal(t);
+            if (total) facts.push(`<span>${escapeHtml(travelMoney(total))}</span>`);
+            const when = tripIsUpcoming(t, today) ? travelCountdown(t, today) : '';
+            return `<div class="todo-item travel-card ${t.status === 'cancelled' ? 'completed' : ''}" onclick="openTrip('${t.id}')">
+                <div class="todo-content">
+                    <div class="todo-title"><span>${escapeHtml(t.name)}</span>${when ? `<span class="travel-when">${escapeHtml(when)}</span>` : ''}</div>
+                    ${where ? `<div class="todo-notes-preview">${escapeHtml(where)}</div>` : ''}
+                    ${facts.length ? `<div class="todo-meta">${facts.join('')}</div>` : ''}
+                </div>
+            </div>`;
+        }
+
+        function selectTravelFilter(filter) {
+            travelFilter = filter;
+            travelCurrentTripId = null;
+            syncRoute('travel');
+            loadTravel();
+        }
+
+        async function openTrip(id) {
+            const trip = await Storage.getTrip(id);
+            if (!trip) return false;
+            travelCurrentTripId = id;
+            await renderTripDetail();
+            setRoute('travel', 'trip', id);
+            window.scrollTo(0, 0);
+        }
+
+        function closeTrip() {
+            travelCurrentTripId = null;
+            syncRoute('travel');
+            loadTravel();
+        }
+
+        async function renderTripDetail() {
+            const t = await Storage.getTrip(travelCurrentTripId);
+            if (!t) { travelCurrentTripId = null; return loadTravel(); }
+            document.getElementById('travel-list-pane').hidden = true;
+            document.getElementById('travel-trip-pane').hidden = false;
+            document.getElementById('travel-trip-name').textContent = t.name;
+            const today = travelToday();
+            document.getElementById('travel-trip-sub').textContent = [
+                AcquacottaUtils.formatTripDates(t.start_date, t.end_date), t.destination,
+                tripIsUpcoming(t, today) ? travelCountdown(t, today) : t.status
+            ].filter(Boolean).join(' · ');
+
+            const facts = [
+                ['Hotel', t.hotel], ['Room', t.room], ['Airport', t.airport], ['Parking', t.parking],
+                ['Flight', t.flight], ['Rental car', t.rental_car], ['Hotel address', t.hotel_address],
+                ['Confirmation', t.hotel_confirmation], ['Purpose', t.purpose], ['Status', t.status],
+                ['Family calendar', t.on_family_calendar === false ? 'Hidden' : 'Shown']
+            ].filter(([, v]) => v);
+            let factsHtml = facts.map(([k, v]) => `<div class="travel-fact"><span>${escapeHtml(k)}</span><div>${escapeHtml(v)}</div></div>`).join('');
+            if (t.notes) factsHtml += `<div class="travel-fact" style="grid-column: 1 / -1;"><span>Notes</span><div>${escapeHtml(t.notes).replace(/\n/g, '<br>')}</div></div>`;
+            document.getElementById('travel-trip-facts').innerHTML = factsHtml;
+
+            const total = AcquacottaUtils.tripTotal(t);
+            document.getElementById('travel-trip-total').textContent = total ? `Total ${travelMoney(total)}` : '';
+            document.getElementById('travel-itinerary').innerHTML = renderItinerary(t);
+            await renderTripHistory(t.id);
+        }
+
+        function renderItinerary(t) {
+            const items = [...(t.items || [])].sort((a, b) =>
+                (a.date || '9999').localeCompare(b.date || '9999') || (a.time || '99').localeCompare(b.time || '99'));
+            if (!items.length) return '<div class="empty" style="padding: 1.5rem;">No itinerary yet. Add the flights, hotel check-in and anything planned.</div>';
+            let day = null;
+            return items.map(i => {
+                let head = '';
+                if (i.date !== day) {
+                    day = i.date;
+                    head = `<div class="travel-day">${escapeHtml(i.date ? AcquacottaUtils.formatDateWithDay(i.date + 'T00:00') : 'No date')}</div>`;
+                }
+                const where = [i.city, i.country].filter(Boolean).join(', ');
+                const meta = [];
+                if (i.reservation) meta.push(`<span>Res: ${escapeHtml(i.reservation)}</span>`);
+                if (i.cost) meta.push(`<span>${escapeHtml(travelMoney(Number(i.cost)))}</span>`);
+                const map = discussionSafeUrl(i.map);
+                if (map) meta.push(`<a href="${escapeHtml(map)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">map</a>`);
+                return `${head}<div class="todo-item" onclick="editItem('${i.id}')">
+                    <div class="todo-content">
+                        <div class="todo-title">${i.time ? `<span class="todo-time">${escapeHtml(i.time)}</span> ` : ''}<span class="travel-event">${escapeHtml(i.event)}</span>${escapeHtml(where)}</div>
+                        ${i.description ? `<div class="todo-notes-preview">${escapeHtml(i.description)}</div>` : ''}
+                        ${meta.length ? `<div class="todo-meta">${meta.join('')}</div>` : ''}
+                        ${i.notes ? `<div class="todo-meta">${escapeHtml(i.notes)}</div>` : ''}
+                    </div>
+                    <div class="todo-actions">
+                        <button onclick="event.stopPropagation(); deleteItemConfirm('${i.id}')" title="Delete">&times;</button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function travelValue(v) {
+            if (v === null || v === undefined || v === '') return '—';
+            if (typeof v === 'object') return [v.event, v.date, v.city].filter(Boolean).join(' ') || 'item';
+            return String(v);
+        }
+
+        function describeTravelChange(c) {
+            const [first, , field] = c.path;
+            if (first === 'items' && !field) {
+                const row = c.after || c.before;
+                return `${c.after ? 'Added' : 'Removed'} itinerary: ${escapeHtml(travelValue(row))}`;
+            }
+            const label = first === 'items' ? `Itinerary ${TRAVEL_FIELD_LABELS[field] || field}` : (TRAVEL_FIELD_LABELS[first] || first);
+            return `${escapeHtml(label)}: <del>${escapeHtml(travelValue(c.before))}</del> → ${escapeHtml(travelValue(c.after))}`;
+        }
+
+        async function renderTripHistory(tripId) {
+            const entries = await Storage.getTravelHistory(tripId);
+            document.getElementById('travel-history-count').textContent = entries.length;
+            const verbs = { create: 'Created', update: 'Changed', delete: 'Deleted' };
+            document.getElementById('travel-history-list').innerHTML = entries.map(e => {
+                const when = e.at ? new Date(e.at).toLocaleString() : '';
+                const changes = (e.changes || []).map(c => `<li>${describeTravelChange(c)}</li>`).join('');
+                return `<div class="travel-history-entry">
+                    <div><strong>${escapeHtml(verbs[e.action] || e.action)}</strong> <span class="travel-history-when">${escapeHtml(when)} · ${escapeHtml(e.source || '')}${e.pending ? ' (not synced yet)' : ''}</span></div>
+                    ${changes ? `<ul>${changes}</ul>` : ''}
+                </div>`;
+            }).join('') || '<div class="travel-history-entry">No changes recorded yet.</div>';
+        }
+
+        // #travel, #travel/past, #travel/all, #travel/trip/<id>
+        ROUTES.travel = {
+            current: () => travelCurrentTripId ? ['trip', travelCurrentTripId]
+                : (travelFilter === 'upcoming' ? [] : [travelFilter]),
+            tabs: ['', 'past', 'all'],
+            restore: (kind) => { travelFilter = kind || 'upcoming'; },
+            past: () => selectTravelFilter('past'),
+            all: () => selectTravelFilter('all'),
+            trip: (id) => openTrip(id),
+        };
+
+        const TRIP_FORM = {
+            name: 'trip-edit-name', start_date: 'trip-edit-start', end_date: 'trip-edit-end',
+            destination: 'trip-edit-destination', hotel: 'trip-edit-hotel', room: 'trip-edit-room',
+            airport: 'trip-edit-airport', parking: 'trip-edit-parking', status: 'trip-edit-status',
+            flight: 'trip-edit-flight', rental_car: 'trip-edit-rental', hotel_address: 'trip-edit-address',
+            hotel_confirmation: 'trip-edit-confirmation', purpose: 'trip-edit-purpose', notes: 'trip-edit-notes'
+        };
+
+        function fillTripForm(t) {
+            for (const [field, id] of Object.entries(TRIP_FORM)) document.getElementById(id).value = t[field] || '';
+            document.getElementById('trip-edit-status').value = t.status || 'planned';
+            document.getElementById('trip-edit-calendar').checked = t.on_family_calendar !== false;
+            document.getElementById('trip-edit-id').value = t.id || '';
+            document.getElementById('trip-edit-more').open = !!(t.flight || t.rental_car || t.hotel_address
+                || t.hotel_confirmation || t.purpose || t.notes || (t.status && t.status !== 'planned'));
+        }
+
+        function openTripForCreate() {
+            document.getElementById('travel-trip-modal-title').textContent = 'New Trip';
+            fillTripForm({});
+            document.getElementById('trip-copy-link').hidden = true;
+            document.getElementById('travel-trip-modal').classList.add('active');
+            document.getElementById('trip-edit-name').focus();
+        }
+
+        async function editCurrentTrip() {
+            const t = await Storage.getTrip(travelCurrentTripId);
+            if (!t) return;
+            document.getElementById('travel-trip-modal-title').textContent = 'Edit Trip';
+            fillTripForm(t);
+            document.getElementById('trip-copy-link').hidden = false;
+            document.getElementById('travel-trip-modal').classList.add('active');
+        }
+
+        function closeTripModal() {
+            document.getElementById('travel-trip-modal').classList.remove('active');
+        }
+
+        async function saveTripEdit() {
+            const fields = {};
+            for (const [field, id] of Object.entries(TRIP_FORM)) fields[field] = document.getElementById(id).value.trim();
+            if (!fields.name) { alert('Give the trip a name.'); return; }
+            fields.start_date = fields.start_date || null;
+            fields.end_date = fields.end_date || null;
+            if (fields.start_date && fields.end_date && fields.end_date < fields.start_date) {
+                alert('The trip ends before it starts.');
+                return;
+            }
+            fields.on_family_calendar = document.getElementById('trip-edit-calendar').checked;
+            const id = document.getElementById('trip-edit-id').value;
+            const existing = id ? await Storage.getTrip(id) : null;
+            const saved = await Storage.saveTrip({ ...(existing || {}), ...fields, id: id || undefined });
+            closeTripModal();
+            await openTrip(saved.id);
+        }
+
+        async function deleteTripConfirm() {
+            const t = await Storage.getTrip(travelCurrentTripId);
+            if (!t || !confirm(`Delete "${t.name}"? Its history keeps a copy.`)) return;
+            await Storage.deleteTrip(t.id);
+            closeTrip();
+        }
+
+        const ITEM_FORM = {
+            event: 'item-edit-event', date: 'item-edit-date', time: 'item-edit-time', city: 'item-edit-city',
+            country: 'item-edit-country', description: 'item-edit-description', reservation: 'item-edit-reservation',
+            cost: 'item-edit-cost', map: 'item-edit-map', notes: 'item-edit-notes'
+        };
+
+        function fillItemForm(i) {
+            for (const [field, id] of Object.entries(ITEM_FORM)) document.getElementById(id).value = i[field] ?? '';
+            document.getElementById('item-edit-event').value = i.event || 'Activity';
+            document.getElementById('item-edit-id').value = i.id || '';
+            document.getElementById('travel-item-modal').classList.add('active');
+        }
+
+        async function openItemForCreate() {
+            const t = await Storage.getTrip(travelCurrentTripId);
+            if (!t) return;
+            // Start from the last row's place and date: rows are usually added in order.
+            const last = (t.items || [])[t.items.length - 1] || {};
+            document.getElementById('travel-item-modal-title').textContent = 'Add Itinerary Item';
+            fillItemForm({ date: last.date || t.start_date || '', city: last.city || '', country: last.country || '' });
+        }
+
+        async function editItem(itemId) {
+            const t = await Storage.getTrip(travelCurrentTripId);
+            const item = t && (t.items || []).find(i => i.id === itemId);
+            if (!item) return;
+            document.getElementById('travel-item-modal-title').textContent = 'Edit Itinerary Item';
+            fillItemForm(item);
+        }
+
+        function closeItemModal() {
+            document.getElementById('travel-item-modal').classList.remove('active');
+        }
+
+        async function saveItemEdit() {
+            const fields = {};
+            for (const [field, id] of Object.entries(ITEM_FORM)) fields[field] = document.getElementById(id).value.trim();
+            fields.date = fields.date || null;
+            fields.cost = fields.cost === '' ? null : Number(fields.cost);
+            if (fields.map && !discussionSafeUrl(fields.map)) { alert('The map link must start with http:// or https://'); return; }
+            const t = await Storage.getTrip(travelCurrentTripId);
+            if (!t) return;
+            const id = document.getElementById('item-edit-id').value;
+            const items = [...(t.items || [])];
+            const index = items.findIndex(i => i.id === id);
+            if (index >= 0) items[index] = { ...items[index], ...fields };
+            else items.push({ ...fields, id: crypto.randomUUID() });
+            await Storage.saveTrip({ ...t, items });
+            closeItemModal();
+            renderTripDetail();
+        }
+
+        async function deleteItemConfirm(itemId) {
+            const t = await Storage.getTrip(travelCurrentTripId);
+            if (!t || !confirm('Delete this itinerary item?')) return;
+            await Storage.saveTrip({ ...t, items: (t.items || []).filter(i => i.id !== itemId) });
+            renderTripDetail();
+        }
+
+        // The server formats the trips this browser holds, so this works offline-synced
+        // and signed out alike; the file imports into any calendar.
+        async function downloadTravelCalendar() {
+            try {
+                const trips = await Storage.getTrips();
+                const res = await fetch('/api/travel/calendar.ics', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trips })
+                });
+                if (!res.ok) throw new Error((await res.json()).error || `HTTP ${res.status}`);
+                const url = URL.createObjectURL(await res.blob());
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'acquacotta-travel.ics';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                alert('Could not build the calendar: ' + e.message);
+            }
+        }
+
+        let _travelRefreshTimer = null;
+        async function refreshTravelIfChanged() {
+            if (document.hidden) return;
+            if (await Storage.loadTravelFromCloud({ onlyIfChanged: true })) loadTravel();
+        }
+
+        function startTravelAutoRefresh() {
+            if (_travelRefreshTimer) return;
+            _travelRefreshTimer = setInterval(() => {
+                if (activeView() === 'travel') refreshTravelIfChanged();
+            }, 30000);
+        }
+
+        async function exportTravelCSV() {
+            const q = s => {
+                let v = (s ?? '').toString();
+                if (/^[\s]*[=+\-@\t\r]/.test(v)) v = "'" + v;
+                return `"${v.replace(/"/g, '""')}"`;
+            };
+            const lines = ['trip,start_date,end_date,destination,hotel,room,airport,parking,date,time,event,country,city,map,reservation,cost,description,notes'];
+            for (const t of await Storage.getTrips()) {
+                const head = [t.name, t.start_date, t.end_date, t.destination, t.hotel, t.room, t.airport, t.parking];
+                const rows = (t.items || []).length ? t.items : [{}];
+                rows.forEach(i => lines.push([...head, i.date, i.time, i.event, i.country, i.city, i.map, i.reservation, i.cost, i.description, i.notes].map(q).join(',')));
+            }
+            const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'acquacotta_travel.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
         // ── Plugin-Aware Type Parsing ──────────────────────────────
 
         function exportPluginCSV(pluginId) {
             if (pluginId === 'todos') return exportTodoCSV();
             if (pluginId === 'discussions') return exportDiscussionCSV();
+            if (pluginId === 'travel') return exportTravelCSV();
         }
         function importPluginCSV(pluginId, input) {
             if (pluginId === 'todos') return importTodoCSV(input);
@@ -8941,12 +9548,18 @@
             // Discussions render from the IndexedDB cache first (offline-first) — the
             // cloud refresh below never blocks this initial paint.
             await loadDiscussions();
+            await loadTravel();
             // Start auto-refresh so out-of-band (MCP) changes appear without a manual reload
             if (authStatus.logged_in) {
                 await Storage.seedTodoSignature();
                 startTodoAutoRefresh();
                 // Offline-first: the cache already painted above; pull the cloud copy in
                 // the background and re-render when it lands, rather than awaiting it.
+                Storage.loadTravelFromCloud().then(async () => {
+                    await loadTravel();
+                    await Storage.seedTravelSignature();
+                    startTravelAutoRefresh();
+                });
                 Storage.loadDiscussionsFromCloud().then(async () => {
                     await loadDiscussions();
                     await Storage.seedDiscussionSignature();

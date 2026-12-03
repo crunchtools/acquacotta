@@ -449,6 +449,73 @@
         return { payload: payload };
     }
 
+    /**
+     * Field changes between two versions of a trip, in the shape the server
+     * records (travel_plugin._trip_changes): { path, before, after }, with
+     * itinerary rows addressed as ['items', id] or ['items', id, field].
+     * Bookkeeping fields (created_at, updated_at) are ignored.
+     *
+     * @param {object} before - The trip as it was
+     * @param {object} after - The trip as it is now
+     * @returns {Array<object>} - One entry per changed field, added or removed row
+     */
+    function diffTrip(before, after) {
+        var skip = { created_at: 1, updated_at: 1, items: 1 };
+        var same = function(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); };
+        var changes = [];
+        var fields = Object.keys(Object.assign({}, before, after)).filter(function(f) { return !skip[f]; }).sort();
+        fields.forEach(function(f) {
+            if (!same(before[f], after[f])) changes.push({ path: [f], before: before[f] ?? null, after: after[f] ?? null });
+        });
+        var oldItems = {};
+        (before.items || []).forEach(function(i) { oldItems[i.id] = i; });
+        var newIds = {};
+        (after.items || []).forEach(function(item) {
+            newIds[item.id] = 1;
+            var old = oldItems[item.id];
+            if (!old) { changes.push({ path: ['items', item.id], before: null, after: item }); return; }
+            Object.keys(item).forEach(function(f) {
+                if (!same(old[f], item[f])) changes.push({ path: ['items', item.id, f], before: old[f] ?? null, after: item[f] });
+            });
+        });
+        (before.items || []).forEach(function(i) {
+            if (!newIds[i.id]) changes.push({ path: ['items', i.id], before: i, after: null });
+        });
+        return changes;
+    }
+
+    /**
+     * A trip's dates as one short label. A shared year (and month) is written once,
+     * so "Apr 22 – 25" ends with the year once; a trip over New Year names both
+     * years. "" with no start date.
+     *
+     * @param {string|null} start - YYYY-MM-DD
+     * @param {string|null} end - YYYY-MM-DD (optional)
+     * @returns {string}
+     */
+    function formatTripDates(start, end) {
+        if (!start) return '';
+        var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        var parse = function(d) { var p = d.split('-').map(Number); return { y: p[0], m: months[p[1] - 1], d: p[2] }; };
+        var a = parse(start);
+        if (!end || end === start) return a.m + ' ' + a.d + ', ' + a.y;
+        var b = parse(end);
+        if (a.y !== b.y) return a.m + ' ' + a.d + ', ' + a.y + ' – ' + b.m + ' ' + b.d + ', ' + b.y;
+        if (a.m !== b.m) return a.m + ' ' + a.d + ' – ' + b.m + ' ' + b.d + ', ' + b.y;
+        return a.m + ' ' + a.d + ' – ' + b.d + ', ' + b.y;
+    }
+
+    /**
+     * Sum of a trip's itinerary costs, rounded to cents.
+     *
+     * @param {object} trip
+     * @returns {number}
+     */
+    function tripTotal(trip) {
+        var total = (trip.items || []).reduce(function(sum, i) { return sum + (Number(i.cost) || 0); }, 0);
+        return Math.round(total * 100) / 100;
+    }
+
     // Export functions
     var utils = {
         detectDateChange: detectDateChange,
@@ -475,7 +542,10 @@
         subTabOf: subTabOf,
         rtStatusIsClosed: rtStatusIsClosed,
         socialPostsCacheUsable: socialPostsCacheUsable,
-        buildRTConfigPayload: buildRTConfigPayload
+        buildRTConfigPayload: buildRTConfigPayload,
+        diffTrip: diffTrip,
+        formatTripDates: formatTripDates,
+        tripTotal: tripTotal
     };
 
     // Browser global

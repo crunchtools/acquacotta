@@ -235,3 +235,21 @@ check = "absolute_paths"
 path = "pyproject.toml"
 justification = "js-tests env names where the pinned puppeteer image installs node_modules and Chrome; the paths are inside that image"
 classification = "by_design"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "social_plugin.py"
+justification = "validate_config and travel_plugin.clean_trip are both payload validators: a type check, then per-field checks that raise ValueError. The fields and rules differ; the shared part is the shape of validating one dict, as with checklists_plugin._clean_template."
+classification = "by_design"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "assistant_plugin.py"
+justification = "build_prompt and travel_plugin.validate_sync_payload match on four guard statements (type check, raise, length check, raise) over unrelated inputs: a question string and a list of trips. A coincidental shape collision between two short functions."
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "rt_plugin.py"
+justification = "register_mcp_tools has one shape in every plugin: import ToolError, define small context helpers, then a flat list of @mcp.tool functions that call the plugin and map ValueError to ToolError. travel_plugin.register_mcp_tools follows it; the tools themselves differ."
+classification = "by_design"

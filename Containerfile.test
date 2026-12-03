@@ -59,6 +59,7 @@ COPY json_google_drive_storage.py .
 COPY json_pcloud_storage.py .
 COPY todos_plugin.py .
 COPY discussions_plugin.py .
+COPY travel_plugin.py .
 COPY plugin_common.py .
 COPY deep_links.py .
 COPY rt_plugin.py .

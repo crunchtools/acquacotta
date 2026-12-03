@@ -55,6 +55,7 @@ import social_plugin
 import storage_api
 import timer_sync_plugin
 import todos_plugin
+import travel_plugin
 from storage_api import StorageUnavailable
 from transports import pcloud_transport
 
@@ -80,6 +81,11 @@ plugin_registry.activate_extension("todos")
 # Todos. It was broken out of the Todos "Discussions" list into its own tab.
 plugin_registry.register("extension", "discussions", discussions_plugin, discussions_plugin.PLUGIN_METADATA)
 plugin_registry.activate_extension("discussions")
+
+# Travel — optional plugin, per-user (spec 017). Trips and their itinerary in
+# plugins/travel/data.json; the server alone appends the change history.
+plugin_registry.register("extension", "travel", travel_plugin, travel_plugin.PLUGIN_METADATA)
+plugin_registry.activate_extension("travel")
 
 # RT Tickets — optional plugin, per-user enable/disable (spec 008). Unlike the
 # Drive-owned plugins above, it mirrors an external Request Tracker: the server
@@ -1588,6 +1594,67 @@ def api_save_discussions():
         return jsonify({"status": "ok"})
     except HttpError:
         return jsonify({"error": "Google Drive request failed"}), HTTPStatus.INTERNAL_SERVER_ERROR
+
+
+@app.route("/api/travel/sync", methods=["GET"])
+def api_get_travel():
+    """The caller's travel document, ``{"trips": [...], "history": [...]}``.
+
+    401 without a session and credentials; an empty document when no Drive folder
+    is configured; 500 on a Drive API error.
+    """
+    if not is_logged_in():
+        return jsonify({"error": "Not logged in"}), HTTPStatus.UNAUTHORIZED
+    try:
+        drive_service, folder_id = _plugin_drive_context()
+        if not folder_id:
+            return jsonify({"trips": [], "history": []})
+        return jsonify(travel_plugin.read_travel(drive_service, folder_id))
+    except HttpError as e:
+        return _error_response(e)
+
+
+@app.route("/api/travel/sync", methods=["POST"])
+def api_save_travel():
+    """Replace the caller's trips (full replace, like /api/discussions/sync).
+
+    Request body: ``{"trips": [...]}``; any ``history`` sent is ignored, because the
+    server writes the history itself from the diff. Response: ``{"status": "ok",
+    "history": [...]}`` with the full history after the write. 400 on a malformed
+    payload or no Drive folder; 500 on a Drive API error.
+    """
+    if not is_logged_in():
+        return jsonify({"error": "Not logged in"}), HTTPStatus.UNAUTHORIZED
+    try:
+        drive_service, folder_id = _plugin_drive_context()
+        if not folder_id:
+            return jsonify({"error": "No folder_id configured"}), HTTPStatus.BAD_REQUEST
+        try:
+            trips = travel_plugin.validate_sync_payload(get_request_data())
+        except ValueError as ve:
+            return jsonify({"error": _client_message(ve)}), HTTPStatus.BAD_REQUEST
+        history = travel_plugin.save_trips(drive_service, folder_id, trips, "web")
+        return jsonify({"status": "ok", "history": history})
+    except HttpError:
+        return jsonify({"error": "Google Drive request failed"}), HTTPStatus.INTERNAL_SERVER_ERROR
+
+
+@app.route("/api/travel/calendar.ics", methods=["POST"])
+def api_travel_calendar():
+    """Format the posted ``{"trips": [...]}`` as an iCalendar file.
+
+    A pure formatter over what the browser already holds, so it needs no login and
+    works in local-only mode; it reads and stores nothing.
+    """
+    try:
+        trips = travel_plugin.validate_sync_payload(request.get_json(silent=True) or {})
+    except ValueError as ve:
+        return jsonify({"error": _client_message(ve)}), HTTPStatus.BAD_REQUEST
+    return Response(
+        travel_plugin.build_ics(trips),
+        mimetype="text/calendar",
+        headers={"Content-Disposition": 'attachment; filename="acquacotta-travel.ics"'},
+    )
 
 
 @app.route("/api/checklists/sync", methods=["GET"])
