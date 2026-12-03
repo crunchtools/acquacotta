@@ -2147,6 +2147,9 @@
 
         // Travel (trips with their itinerary; see travel_plugin.py)
 
+        // crypto.randomUUID() needs a secure context; a LAN dev URL is plain http.
+        newId: generateUUID,
+
         getTrips: async function() {
             const trips = await getAllFromStore(STORES.TRIPS);
             return trips.sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999')
@@ -2160,7 +2163,7 @@
         // Create or replace a whole trip (its itinerary included) and log the change
         // locally. The server writes the real history entry when the sync lands.
         saveTrip: async function(trip) {
-            const before = await getFromStore(STORES.TRIPS, trip.id);
+            const before = trip.id ? await getFromStore(STORES.TRIPS, trip.id) : null;
             const now = new Date().toISOString();
             const record = { status: 'planned', on_family_calendar: true, items: [], ...trip,
                 id: trip.id || generateUUID(), created_at: trip.created_at || now, updated_at: now };

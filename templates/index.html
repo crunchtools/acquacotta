@@ -383,6 +383,8 @@
         .travel-fact div { word-break: break-word; }
         .travel-trip-head { display: flex; align-items: flex-start; gap: 0.75rem; margin-bottom: 1rem; flex-wrap: wrap; }
         .travel-trip-head h3 { margin: 0; }
+        .travel-trip-title { flex: 1; min-width: 0; }
+        #travel-itinerary a { color: var(--accent); }
         .travel-trip-head .travel-sub { color: var(--text-secondary); font-size: 0.875rem; }
         .travel-trip-head .travel-head-actions { margin-left: auto; display: flex; gap: 0.5rem; }
         .travel-section-head { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.5rem; }
@@ -1166,7 +1168,7 @@
             <div id="travel-trip-pane" hidden>
                 <div class="travel-trip-head">
                     <button class="secondary" onclick="closeTrip()" aria-label="Back to trips">&larr;</button>
-                    <div>
+                    <div class="travel-trip-title">
                         <h3 id="travel-trip-name"></h3>
                         <div class="travel-sub" id="travel-trip-sub"></div>
                     </div>
@@ -9211,8 +9213,9 @@
             const facts = [
                 ['Hotel', t.hotel], ['Room', t.room], ['Airport', t.airport], ['Parking', t.parking],
                 ['Flight', t.flight], ['Rental car', t.rental_car], ['Hotel address', t.hotel_address],
-                ['Confirmation', t.hotel_confirmation], ['Purpose', t.purpose], ['Status', t.status],
-                ['Family calendar', t.on_family_calendar === false ? 'Hidden' : 'Shown']
+                ['Confirmation', t.hotel_confirmation], ['Purpose', t.purpose],
+                ['Status', t.status !== 'planned' && t.status],
+                ['Family calendar', t.on_family_calendar === false && 'Not shown']
             ].filter(([, v]) => v);
             let factsHtml = facts.map(([k, v]) => `<div class="travel-fact"><span>${escapeHtml(k)}</span><div>${escapeHtml(v)}</div></div>`).join('');
             if (t.notes) factsHtml += `<div class="travel-fact" style="grid-column: 1 / -1;"><span>Notes</span><div>${escapeHtml(t.notes).replace(/\n/g, '<br>')}</div></div>`;
@@ -9405,7 +9408,7 @@
             const items = [...(t.items || [])];
             const index = items.findIndex(i => i.id === id);
             if (index >= 0) items[index] = { ...items[index], ...fields };
-            else items.push({ ...fields, id: crypto.randomUUID() });
+            else items.push({ ...fields, id: Storage.newId() });
             await Storage.saveTrip({ ...t, items });
             closeItemModal();
             renderTripDetail();
