@@ -1639,6 +1639,19 @@ def api_save_travel():
         return jsonify({"error": "Google Drive request failed"}), HTTPStatus.INTERNAL_SERVER_ERROR
 
 
+@app.route("/api/travel/sample", methods=["GET"])
+def api_travel_sample():
+    """Sample trips for a dev server (TRAVEL_SAMPLE_FILE), so the Travel tab can be
+    seen populated; 404 when unset, which is every real deployment."""
+    try:
+        trips = travel_plugin.read_sample()
+    except ValueError as ve:
+        return jsonify({"error": _client_message(ve)}), HTTPStatus.INTERNAL_SERVER_ERROR
+    if trips is None:
+        return jsonify({"error": "No sample data"}), HTTPStatus.NOT_FOUND
+    return jsonify({"trips": trips})
+
+
 @app.route("/api/travel/calendar.ics", methods=["POST"])
 def api_travel_calendar():
     """Format the posted ``{"trips": [...]}`` as an iCalendar file.

@@ -21,9 +21,11 @@ import copy
 import hashlib
 import json
 import logging
+import os
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import urlparse
 
 import deep_links
@@ -212,6 +214,19 @@ def clean_trip(trip):
     if len({i["id"] for i in clean["items"]}) != len(clean["items"]):
         raise ValueError("itinerary item ids must be unique")
     return clean
+
+
+SAMPLE_ENV = "TRAVEL_SAMPLE_FILE"
+
+
+def read_sample():
+    """Trips from the file TRAVEL_SAMPLE_FILE names, for a dev server to offer as
+    sample data; None when unset. Raises ValueError on an unreadable or invalid file."""
+    path = os.environ.get(SAMPLE_ENV, "").strip()
+    try:
+        return validate_sync_payload(json.loads(Path(path).read_text(encoding="utf-8"))) if path else None
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{SAMPLE_ENV} is not a readable JSON file") from exc
 
 
 def validate_sync_payload(payload):

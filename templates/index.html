@@ -1204,6 +1204,7 @@
                 </div>
                 <div class="todo-toolbar">
                     <button class="primary" onclick="openTripForCreate()">+ Trip</button>
+                    <button class="secondary" id="travel-sample-btn" onclick="loadTravelSample()" hidden title="Dev server: add the sample trips">Load sample trip</button>
                     <button class="secondary" onclick="downloadTravelCalendar()" style="margin-left: auto;" title="Download the upcoming trips as a calendar file">Calendar (.ics)</button>
                 </div>
                 <div id="travel-list-container"></div>
@@ -9247,6 +9248,7 @@
             if (travelFilter === 'upcoming') trips = trips.filter(t => tripIsUpcoming(t, today));
             if (travelFilter === 'past') trips = trips.filter(t => !tripIsUpcoming(t, today)).reverse();
 
+            checkTravelSample();
             const container = document.getElementById('travel-list-container');
             if (!trips.length) {
                 container.innerHTML = travelFilter === 'upcoming'
@@ -9626,6 +9628,27 @@
             await Storage.saveTrip({ ...t, items });
             closePasteRows();
             renderTripDetail();
+        }
+
+        // A dev server started with TRAVEL_SAMPLE_FILE offers its trips; anywhere
+        // else /api/travel/sample is a 404 and the button stays hidden.
+        let travelSample = undefined;
+        async function checkTravelSample() {
+            if (travelSample === undefined) {
+                travelSample = null;
+                try {
+                    const res = await fetch('/api/travel/sample');
+                    if (res.ok) travelSample = (await res.json()).trips || null;
+                } catch (e) { /* offline: no sample */ }
+            }
+            document.getElementById('travel-sample-btn').hidden = !travelSample?.length;
+        }
+
+        async function loadTravelSample() {
+            for (const trip of travelSample || []) {
+                if (!(await Storage.getTrip(trip.id))) await Storage.saveTrip(trip);
+            }
+            selectTravelFilter('all');
         }
 
         // The server formats the trips this browser holds, so this works synced

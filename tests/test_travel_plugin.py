@@ -373,3 +373,15 @@ class TestOrderAndUndo:
         tp.modify_trip(None, "f", trip["id"], {"room": "707"})
         hits = tp.history_for(store["doc"]["history"], trip["id"], q="cern")
         assert len(hits) == 1 and hits[0]["changes"][0]["after"]["map"] == "CERN"
+
+
+def test_sample_file_is_off_unless_set(tmp_path, monkeypatch):
+    monkeypatch.delenv(tp.SAMPLE_ENV, raising=False)
+    assert tp.read_sample() is None
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps({"trips": [_trip()]}))
+    monkeypatch.setenv(tp.SAMPLE_ENV, str(sample))
+    assert tp.read_sample()[0]["name"] == "Fool's Ride"
+    sample.write_text("{not json")
+    with pytest.raises(ValueError):
+        tp.read_sample()
