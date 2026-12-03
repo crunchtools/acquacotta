@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- ci.yml's `gate` job gains `id-token: write`, so sdlc's scott-rules check can ask the Ashigaru Desk whether Scott approved a fenced rule change (a2271).
 - The base image moved to its own repository, crunchtools/acquacotta-base, which
   builds and publishes `quay.io/crunchtools/acquacotta-base` from now on. This
   repository no longer builds it (`Containerfile.base` and its
