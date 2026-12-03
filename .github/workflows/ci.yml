@@ -133,7 +133,7 @@ jobs:
       || github.event_name == 'pull_request_review_comment' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     concurrency: { group: "gate-${{ github.event.pull_request.number }}-${{ github.event_name }}" }
     runs-on: ${{ vars.UNCACHED_RUNNER_LABEL == 'crunchtools-uncached' && 'crunchtools-uncached' || 'ubuntu-latest' }}  # no repo code runs here, a fork's PR included
-    permissions: { contents: read, pull-requests: write, actions: write }
+    permissions: { contents: read, pull-requests: write, actions: write, id-token: write }  # id-token: the Desk alone, for scott-rules
     env: { GITHUB_TOKEN: "${{ github.token }}", SDLC_AI: "${{ needs.ai.result }}", SDLC_WRITE: "${{ needs.write.result }}" }
     steps: *event
   renovate:  # the Renovate App key alone, no GITHUB_TOKEN; the constitution only: the weekly run for real, a bare dispatch dry
