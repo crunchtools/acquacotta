@@ -253,3 +253,9 @@ check = "copy_paste_detection"
 path = "rt_plugin.py"
 justification = "register_mcp_tools has one shape in every plugin: import ToolError, define small context helpers, then a flat list of @mcp.tool functions that call the plugin and map ValueError to ToolError. travel_plugin.register_mcp_tools follows it; the tools themselves differ."
 classification = "by_design"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "timer_sync_plugin.py"
+justification = "validate_timer and travel_plugin.revert_entry share only a run of guard clauses (look a value up, check it, raise ValueError, return). One validates a timer payload, the other undoes a history entry on a list of trips; there is no shared logic to extract."
+classification = "gourmand_bug"

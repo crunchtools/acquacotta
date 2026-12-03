@@ -583,6 +583,72 @@ describe('diffTrip', function() {
     });
 });
 
+describe('travel undo and order', function() {
+    var day = function() {
+        return [
+            { id: 'a', date: '2027-01-27', event: 'Check Out' },
+            { id: 'b', date: '2027-01-27', event: 'Depart' },
+            { id: 'c', date: '2027-01-28', event: 'Activity' }
+        ];
+    };
+
+    it('should insert a row after its day and before later days', function() {
+        var items = day();
+        utils.insertInDateOrder(items, { id: 'x', date: '2027-01-27' });
+        expect(items.map(function(i) { return i.id; })).toEqual(['a', 'b', 'x', 'c']);
+        utils.insertInDateOrder(items, { id: 'y', date: null });
+        expect(items[items.length - 1].id).toBe('y');
+    });
+
+    it('should record a reorder and undo it', function() {
+        var before = { id: 't', items: day() };
+        var after = { id: 't', items: [before.items[1], before.items[0], before.items[2]] };
+        var changes = utils.diffTrip(before, after);
+        expect(changes).toEqual([{ path: ['item_order'], before: ['a', 'b', 'c'], after: ['b', 'a', 'c'] }]);
+        expect(utils.revertTrip(after, { changes: changes }).trip.items.map(function(i) { return i.id; })).toEqual(['a', 'b', 'c']);
+    });
+
+    it('should undo field, added and removed rows together', function() {
+        var before = { id: 't', room: '', items: day() };
+        var after = JSON.parse(JSON.stringify(before));
+        after.room = '707';
+        after.items[0].event = 'Activity';
+        after.items.splice(1, 1);
+        after.items.push({ id: 'n', date: '2027-01-29', event: 'Depart' });
+        var undone = utils.revertTrip(after, { changes: utils.diffTrip(before, after) }).trip;
+        expect(undone).toEqual(before);
+    });
+
+    it('should refuse an undo when the field changed again', function() {
+        var before = { id: 't', room: '' };
+        var changes = utils.diffTrip(before, { id: 't', room: '707' });
+        expect(utils.revertTrip({ id: 't', room: '708' }, { changes: changes }).error).toContain('room');
+    });
+});
+
+describe('parseItineraryPaste', function() {
+    it('should read rows copied from the trip sheet, skipping the Total row', function() {
+        var text = 'Country\tCity\tDate\tEvent\tMap\tReservation\tCost\tDescription\tNotes\n' +
+            'Switzerland\tGeneva\t01/25/2027\tArrive\tGVA\t\t\tArrive in Geneva\t\n' +
+            '\t\t1/28/2027\tactivity\tDoubleTree Brussels\tRegistration required\t$1,000.50\tCentOS Connect day 1\thttps://connect.centos.org/\n' +
+            '\t\t\t\t\tTotal\t$1,470.00\t\tEUR-ish rough est\n';
+        var rows = utils.parseItineraryPaste(text);
+        expect(rows.length).toBe(2);
+        expect(rows[0].date).toBe('2027-01-25');
+        expect(rows[0].map).toBe('GVA');
+        expect(rows[1].date).toBe('2027-01-28');
+        expect(rows[1].event).toBe('Activity');
+        expect(rows[1].cost).toBe(1000.5);
+    });
+
+    it('should assume the sheet column order without a header', function() {
+        var rows = utils.parseItineraryPaste('USA\tCleveland\t01/24/2027\tDepart\t\tFlight: TBD\t\tOvernight flight\t');
+        expect(rows[0].city).toBe('Cleveland');
+        expect(rows[0].reservation).toBe('Flight: TBD');
+        expect(rows[0].cost).toBe(null);
+    });
+});
+
 describe('formatTripDates', function() {
     it('should collapse the month and year when they are shared', function() {
         expect(utils.formatTripDates('2027-04-22', '2027-04-25')).toBe('Apr 22 – 25, 2027');

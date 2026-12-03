@@ -8,16 +8,22 @@ Scott keeps each trip in a spreadsheet (General Information and Itinerary tabs) 
 ## Behaviour
 - A Travel tab lists trips: Upcoming (the default), Past and All. Each card shows the dates, destination, hotel and room, parking and a countdown, which covers what the To-do Travel list held.
 - A trip opens in place: its facts (hotel, room, airport, parking, flight, rental car, address, confirmation, purpose, notes), its itinerary grouped by day, the itinerary total, and its history.
-- Itinerary rows carry the spreadsheet's columns: Date, Event (Arrive, Depart, Check In, Check Out, Rent Car, Return Car, Activity), Country, City, Map, Reservation, Cost, Description and Notes, plus an optional local time.
+- The trip is the spreadsheet's General Information (Trip Name, Departure Date, Return Date, Trip Map) plus hotel, room, airport and parking, which replace the To-do Travel list.
+- The itinerary is the spreadsheet's Itinerary tab: one row per event with Country, City, Date, Event, Map, Reservation, Cost, Description and Notes (plus an optional time). Rows keep plan order within a day (check out, depart, arrive, check in), as entered; a new row goes after its day's rows, and rows move up or down within their day.
+- Event is colour-coded as in the sheet: Depart blue, Arrive green, Check In pink, Check Out red, Activity light blue.
+- On a wide screen the itinerary is the sheet's table with a Total row; on a phone, cards grouped by day with the event's colour. Each day has its own add button. Map is a place name that opens a map search (or a link); links in Notes are clickable.
+- Paste rows: rows copied from a trip sheet (with or without its header) are added in date order, so an existing trip comes over in one step.
 - Everything is editable on a phone, from IndexedDB first, so it reads and edits with no connection and syncs when one returns.
 - Calendar (.ics) downloads the trips marked for the family calendar: one all-day event per trip with the hotel, room, flight and parking, plus Arrive and Depart rows.
-- MCP: list_trips, get_trip_details, travel_summary, create_trip, update_trip, delete_trip, add/update/delete_itinerary_item, travel_history, travel_calendar_ics.
+- MCP: list_trips, get_trip_details, travel_summary, create_trip, update_trip, delete_trip, list_itinerary (optionally one date), add/update/move/delete_itinerary_item, travel_history (searchable), undo_travel_change, travel_calendar_ics.
 
 ## History
 - The server writes it. Every write (web sync or MCP) is diffed against the stored trips and appends one entry per created, changed or deleted trip, with field-level before and after values. A created or deleted trip keeps its full record, so a delete loses nothing.
 - A client cannot remove or rewrite it: the sync payload's own history is ignored.
 - Entries are hash-chained, so a hand edit to the Drive file shows as a broken chain (travel_history reports `chain_intact`).
 - Until a sync lands, the browser shows its own pending entries. Signed out they are the whole history.
+- Any entry can be undone, in the UI or with undo_travel_change: a field or a row's field goes back, an added row is removed, a removed row returns, a reorder is reversed, a created trip is deleted and a deleted one restored. An undo is refused when something it touches changed again since, so a later edit is never silently lost. The undo is itself an entry (naming the one it reverts), so it can be undone.
+- Each trip's history is searchable by field, value or row.
 
 ## Storage
 `plugins/travel/data.json` in the user's Drive: `{"trips": [...], "history": [...]}`. IndexedDB stores `trips` and `travel_history`. Like the other plugins' data, it syncs through Google Drive only, not pCloud.

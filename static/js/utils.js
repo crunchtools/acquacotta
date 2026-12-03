@@ -481,7 +481,109 @@
         (before.items || []).forEach(function(i) {
             if (!newIds[i.id]) changes.push({ path: ['items', i.id], before: i, after: null });
         });
+        var oldOrder = (before.items || []).map(function(i) { return i.id; }).filter(function(id) { return newIds[id]; });
+        var shared = {};
+        oldOrder.forEach(function(id) { shared[id] = 1; });
+        var newOrder = (after.items || []).map(function(i) { return i.id; }).filter(function(id) { return shared[id]; });
+        if (!same(oldOrder, newOrder)) changes.push({ path: ['item_order'], before: oldOrder, after: newOrder });
         return changes;
+    }
+
+    /**
+     * Insert an itinerary row after the last row dated on or before it, as
+     * travel_plugin.insert_in_date_order does: rows on a day keep plan order.
+     *
+     * @param {Array<object>} items - The trip's rows, changed in place
+     * @param {object} item - The row to insert
+     */
+    function insertInDateOrder(items, item) {
+        var index = items.length;
+        if (item.date) {
+            for (var n = 0; n < items.length; n++) {
+                if ((items[n].date || '') > item.date) { index = n; break; }
+            }
+        }
+        items.splice(index, 0, item);
+    }
+
+    /**
+     * A trip with one history entry's changes undone, as travel_plugin.revert_entry
+     * does for an update. Refuses (error set) when a change no longer matches what
+     * the entry recorded, so a later edit is never silently overwritten.
+     *
+     * @param {object} trip - The trip as it is now (not changed)
+     * @param {object} entry - A history entry of action 'update'
+     * @returns {object} - { trip } or { error }
+     */
+    function revertTrip(trip, entry) {
+        var t = JSON.parse(JSON.stringify(trip));
+        t.items = t.items || [];
+        var same = function(a, b) { return JSON.stringify(a ?? null) === JSON.stringify(b ?? null); };
+        var find = function(id) { return t.items.filter(function(i) { return i.id === id; })[0]; };
+        var stale = [];
+        (entry.changes || []).slice().reverse().forEach(function(c) {
+            var p = c.path, ok = true;
+            if (p[0] === 'item_order') {
+                var rank = {};
+                c.before.forEach(function(id, n) { rank[id] = n; });
+                var now = t.items.map(function(i) { return i.id; }).filter(function(id) { return id in rank; });
+                ok = same(now, c.after);
+                if (ok) t.items.sort(function(a, b) { return (rank[a.id] ?? 1e9) - (rank[b.id] ?? 1e9); });
+            } else if (p[0] !== 'items') {
+                ok = same(t[p[0]], c.after);
+                if (ok) t[p[0]] = c.before;
+            } else if (p.length === 2) {
+                var row = find(p[1]);
+                ok = c.before === null ? !!row : !row;
+                if (ok && c.before === null) t.items.splice(t.items.indexOf(row), 1);
+                else if (ok) insertInDateOrder(t.items, JSON.parse(JSON.stringify(c.before)));
+            } else {
+                var item = find(p[1]);
+                ok = !!item && same(item[p[2]], c.after);
+                if (ok) item[p[2]] = c.before;
+            }
+            if (!ok) stale.push(p.filter(function(_, n) { return n % 2 === 0; }).join('.'));
+        });
+        if (stale.length) return { error: 'Changed again since (' + stale.join(', ') + '). Undo the later change first.' };
+        return { trip: t };
+    }
+
+    /**
+     * Rows copied out of a spreadsheet (tab-separated, as Google Sheets copies
+     * them) as itinerary rows. A header row is recognised by its column names
+     * (Country, City, Date, Event, Map, Reservation, Cost, Description, Notes) and
+     * sets the column order; without one that order is assumed. Dates may be
+     * MM/DD/YYYY or YYYY-MM-DD, costs like $1,470.00. A Total row and rows with
+     * neither a date nor a description are skipped.
+     *
+     * @param {string} text - The pasted text
+     * @returns {Array<object>} - Rows without ids
+     */
+    function parseItineraryPaste(text) {
+        var columns = ['country', 'city', 'date', 'event', 'map', 'reservation', 'cost', 'description', 'notes'];
+        var events = ['Arrive', 'Depart', 'Check In', 'Check Out', 'Rent Car', 'Return Car', 'Activity'];
+        var lines = text.replace(/\r/g, '').split('\n').filter(function(l) { return l.trim(); });
+        var rows = [];
+        lines.forEach(function(line) {
+            var cells = line.split('\t').map(function(c) { return c.trim(); });
+            var lower = cells.map(function(c) { return c.toLowerCase(); });
+            if (lower.indexOf('event') >= 0 && lower.indexOf('date') >= 0) { columns = lower; return; }
+            var row = {};
+            columns.forEach(function(name, n) { row[name] = cells[n] || ''; });
+            if (/^total$/i.test(row.reservation) || /^total$/i.test(row.map)) return;
+            var us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(row.date);
+            var date = us ? us[3] + '-' + us[1].padStart(2, '0') + '-' + us[2].padStart(2, '0')
+                : (/^\d{4}-\d{2}-\d{2}$/.test(row.date) ? row.date : null);
+            if (!date && !row.description) return;
+            var event = events.filter(function(e) { return e.toLowerCase() === (row.event || '').toLowerCase(); })[0] || 'Activity';
+            var cost = row.cost.replace(/[^0-9.\-]/g, '');
+            rows.push({
+                date: date, time: '', event: event, country: row.country || '', city: row.city || '',
+                map: row.map || '', reservation: row.reservation || '', cost: cost === '' ? null : Number(cost),
+                description: row.description || '', notes: row.notes || ''
+            });
+        });
+        return rows;
     }
 
     /**
@@ -544,6 +646,9 @@
         socialPostsCacheUsable: socialPostsCacheUsable,
         buildRTConfigPayload: buildRTConfigPayload,
         diffTrip: diffTrip,
+        insertInDateOrder: insertInDateOrder,
+        revertTrip: revertTrip,
+        parseItineraryPaste: parseItineraryPaste,
         formatTripDates: formatTripDates,
         tripTotal: tripTotal
     };

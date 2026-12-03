@@ -2162,24 +2162,49 @@
 
         // Create or replace a whole trip (its itinerary included) and log the change
         // locally. The server writes the real history entry when the sync lands.
-        saveTrip: async function(trip) {
+        // `reverts` names the history entry this save undoes (see undoTravelEntry).
+        saveTrip: async function(trip, { reverts = null } = {}) {
             const before = trip.id ? await getFromStore(STORES.TRIPS, trip.id) : null;
             const now = new Date().toISOString();
             const record = { status: 'planned', on_family_calendar: true, items: [], ...trip,
                 id: trip.id || generateUUID(), created_at: trip.created_at || now, updated_at: now };
             await putInStore(STORES.TRIPS, record);
-            await this._logTravelChange(before ? 'update' : 'create', before, record);
+            await this._logTravelChange(before ? 'update' : 'create', before, record, reverts);
             this._debounceTravelSync();
             return record;
         },
 
-        deleteTrip: async function(id) {
+        deleteTrip: async function(id, { reverts = null } = {}) {
             const before = await getFromStore(STORES.TRIPS, id);
             if (!before) return { status: 'ok' };
             await deleteFromStore(STORES.TRIPS, id);
-            await this._logTravelChange('delete', before, null);
+            await this._logTravelChange('delete', before, null, reverts);
             this._debounceTravelSync();
             return { status: 'ok' };
+        },
+
+        // Undo one history entry here, offline or not; the sync carries it to the
+        // server, which records it in its own log. Returns { error } when the
+        // entry can't be undone because something it touched changed again.
+        undoTravelEntry: async function(entryId) {
+            const entry = await getFromStore(STORES.TRAVEL_HISTORY, entryId);
+            if (!entry) return { error: 'That change is no longer in the history.' };
+            const current = await getFromStore(STORES.TRIPS, entry.trip_id);
+            if (entry.action === 'create') {
+                if (!current) return { error: 'That trip is already deleted.' };
+                await this.deleteTrip(entry.trip_id, { reverts: entryId });
+                return {};
+            }
+            if (entry.action === 'delete') {
+                if (current) return { error: 'That trip exists again.' };
+                await this.saveTrip(entry.snapshot, { reverts: entryId });
+                return {};
+            }
+            if (!current) return { error: 'That trip was deleted since. Undo the delete first.' };
+            const result = global.AcquacottaUtils.revertTrip(current, entry);
+            if (result.error) return result;
+            await this.saveTrip(result.trip, { reverts: entryId });
+            return {};
         },
 
         getTravelHistory: async function(tripId) {
@@ -2190,14 +2215,14 @@
 
         // The same shape as the server's entries (travel_plugin._append_history),
         // marked pending; works signed out, where it is the only history there is.
-        _logTravelChange: async function(action, before, after) {
+        _logTravelChange: async function(action, before, after, reverts = null) {
             const trip = after || before;
             const changes = action === 'update' ? global.AcquacottaUtils.diffTrip(before, after) : [];
             if (action === 'update' && !changes.length) return;
             await putInStore(STORES.TRAVEL_HISTORY, {
                 id: generateUUID(), at: new Date().toISOString(), source: 'this device', pending: true,
                 action, trip_id: trip.id, trip_name: trip.name || '', changes,
-                snapshot: action === 'update' ? null : trip
+                snapshot: action === 'update' ? null : trip, reverts
             });
         },
 

@@ -81,7 +81,6 @@ class TestValidation:
         [
             {"event": "Teleport"},
             {"time": "25:00"},
-            {"map": "javascript:alert(1)"},
             {"cost": "12"},
             {"cost": True},
         ],
@@ -90,10 +89,15 @@ class TestValidation:
         with pytest.raises(ValueError):
             tp.clean_item(_item(**overrides))
 
-    def test_clean_item_rounds_cost_and_keeps_https_map(self):
-        clean = tp.clean_item(_item(cost=12.345, map="https://maps.example.com/x", time="09:30"))
+    def test_clean_item_rounds_cost_and_keeps_the_map_place(self):
+        clean = tp.clean_item(_item(cost=12.345, map=" ULB Solbosch ", time="09:30"))
         assert clean["cost"] == 12.35
-        assert clean["map"] == "https://maps.example.com/x"
+        assert clean["map"] == "ULB Solbosch"
+
+    def test_trip_map_must_be_a_link(self):
+        assert tp.clean_trip(_trip(trip_map="https://maps.example.com/x"))["trip_map"] == "https://maps.example.com/x"
+        with pytest.raises(ValueError):
+            tp.clean_trip(_trip(trip_map="javascript:alert(1)"))
 
     def test_duplicate_item_ids_rejected(self):
         item = _item()
@@ -264,11 +268,15 @@ class TestMcpTools:
         trip = tools("create_trip", name="Fool's Ride", start_date="2027-04-22", end_date="2027-04-25", room="707")
         tools("add_itinerary_item", trip_id=trip["id"], date="2027-04-22", event="Arrive", city="Cleveland")
         tools("update_trip", trip_id=trip["id"], parking="3B North")
+        [row] = tools("list_itinerary", trip_id=trip["id"], date="2027-04-22")
+        assert row["city"] == "Cleveland"
         [summary] = tools("travel_summary")
         assert summary["room"] == "707" and summary["parking"] == "3B North"
         history = tools("travel_history", trip_id=trip["id"])
         assert history["chain_intact"] is True
         assert [e["action"] for e in history["entries"]] == ["update", "update", "create"]
+        [undone] = tools("undo_travel_change", entry_id=history["entries"][0]["id"])
+        assert undone["reverts"] == history["entries"][0]["id"]
 
     def test_errors_are_tool_errors(self, tools):
         from fastmcp.exceptions import ToolError
@@ -286,3 +294,82 @@ def test_unreadable_file_reads_empty_and_bad_trips_are_dropped(store, monkeypatc
     assert tp.read_travel(None, "f") == {"trips": [good], "history": []}
     state["files"][tp.TRAVEL_FILE] = "{not json"
     assert tp.read_travel(None, "f") == tp._empty_doc()
+
+
+class TestOrderAndUndo:
+    def _brussels_day(self):
+        """01/27 in the FOSDEM sheet: check out, depart, arrive, check in."""
+        rows = [
+            _item(date="2027-01-27", event=e, city=c)
+            for e, c in (
+                ("Check Out", "Geneva"),
+                ("Depart", "Geneva"),
+                ("Arrive", "Brussels"),
+                ("Check In", "Brussels"),
+            )
+        ]
+        return [tp.clean_item(r) for r in rows]
+
+    def test_a_new_row_goes_after_its_day_and_before_later_days(self):
+        items = self._brussels_day() + [tp.clean_item(_item(date="2027-01-28", event="Activity"))]
+        row = tp.clean_item(_item(date="2027-01-27", event="Activity"))
+        tp.insert_in_date_order(items, row)
+        assert items.index(row) == 4
+
+    def test_move_and_its_undo(self, store):
+        trip = tp.clean_trip(_trip(items=self._brussels_day()))
+        tp.save_trips(None, "f", [trip], "web")
+        check_in = trip["items"][3]["id"]
+        tp.move_item(None, "f", trip["id"], check_in, trip["items"][0]["id"])
+        moved = tp.get_trip(None, "f", trip["id"])
+        assert moved["items"][0]["id"] == check_in
+        entry = store["doc"]["history"][-1]
+        assert entry["changes"][0]["path"] == ["item_order"]
+        tp.undo_change(None, "f", entry["id"])
+        assert [i["id"] for i in tp.get_trip(None, "f", trip["id"])["items"]] == [i["id"] for i in trip["items"]]
+
+    def test_undo_each_kind_of_change(self, store):
+        trip = tp.add_trip(None, "f", {"name": "FOSDEM", "start_date": "2027-01-24"})
+        row = tp.add_item(None, "f", trip["id"], {"date": "2027-01-25", "event": "Arrive", "map": "GVA"})
+        tp.modify_item(None, "f", trip["id"], row["id"], {"reservation": "Flight: LX 23"})
+        tp.modify_trip(None, "f", trip["id"], {"room": "707"})
+        history = store["doc"]["history"]
+        room, reservation, added = history[-1], history[-2], history[-3]
+
+        tp.undo_change(None, "f", room["id"])
+        assert tp.get_trip(None, "f", trip["id"])["room"] == ""
+        tp.undo_change(None, "f", reservation["id"])
+        assert tp.get_trip(None, "f", trip["id"])["items"][0]["reservation"] == ""
+        tp.undo_change(None, "f", added["id"])
+        assert tp.get_trip(None, "f", trip["id"])["items"] == []
+
+        latest = store["doc"]["history"][-1]
+        assert latest["reverts"] == added["id"]
+        tp.undo_change(None, "f", latest["id"])  # an undo can be undone
+        assert tp.get_trip(None, "f", trip["id"])["items"][0]["map"] == "GVA"
+        assert tp.verify_history(store["doc"]["history"]) is None
+
+    def test_undo_delete_and_create(self, store):
+        trip = tp.add_trip(None, "f", {"name": "FOSDEM"})
+        tp.remove_trip(None, "f", trip["id"])
+        tp.undo_change(None, "f", store["doc"]["history"][-1]["id"])
+        assert tp.get_trip(None, "f", trip["id"])["name"] == "FOSDEM"
+        tp.undo_change(None, "f", store["doc"]["history"][0]["id"])
+        assert tp.get_trip(None, "f", trip["id"]) is None
+
+    def test_undo_refuses_when_changed_again(self, store):
+        trip = tp.add_trip(None, "f", {"name": "FOSDEM"})
+        tp.modify_trip(None, "f", trip["id"], {"room": "707"})
+        first = store["doc"]["history"][-1]
+        tp.modify_trip(None, "f", trip["id"], {"room": "708"})
+        with pytest.raises(ValueError, match="changed again since"):
+            tp.undo_change(None, "f", first["id"])
+        assert tp.get_trip(None, "f", trip["id"])["room"] == "708"
+        assert tp.undo_change(None, "f", str(uuid.uuid4())) is None
+
+    def test_history_search(self, store):
+        trip = tp.add_trip(None, "f", {"name": "FOSDEM"})
+        tp.add_item(None, "f", trip["id"], {"date": "2027-01-26", "event": "Activity", "map": "CERN"})
+        tp.modify_trip(None, "f", trip["id"], {"room": "707"})
+        hits = tp.history_for(store["doc"]["history"], trip["id"], q="cern")
+        assert len(hits) == 1 and hits[0]["changes"][0]["after"]["map"] == "CERN"

@@ -72,7 +72,7 @@ TRIP_TEXT_FIELDS = (
 )
 ITEM_TEXT_FIELDS = ("country", "city", "reservation", "description", "notes")
 # The non-text fields an MCP tool may set on a trip or an itinerary row.
-_TRIP_SCALARS = ("status", "start_date", "end_date", "on_family_calendar")
+_TRIP_SCALARS = ("status", "start_date", "end_date", "on_family_calendar", "trip_map")
 _ITEM_FIELDS = (*ITEM_TEXT_FIELDS, "date", "time", "event", "map", "cost")
 # Fields a diff ignores: bookkeeping, not something the user changed.
 _UNTRACKED = ("updated_at", "created_at")
@@ -84,6 +84,7 @@ _MAX_STR = 2000
 _MAX_TRIPS = 2000
 _MAX_ITEMS = 500
 _HISTORY_LIMIT = 50
+_ROW_PATH = 2  # ["items", <id>]: a whole row added or removed
 _ICS_LINE_OCTETS = 75  # RFC 5545 §3.1
 _UTF8_CONTINUATION = 0x80  # 10xxxxxx
 _UTF8_TAG_MASK = 0xC0  # the top two bits tell a continuation byte
@@ -143,11 +144,11 @@ def _clean_time(value):
     return value
 
 
-def _clean_url(value):
+def _clean_url(value, name):
     """An http(s) URL or ''. Anything else (javascript:, data:) is refused."""
-    url = _clean_text(value, "map").strip()
+    url = _clean_text(value, name).strip()
     if url and urlparse(url).scheme not in ("http", "https"):
-        raise ValueError("map must be an http(s) URL")
+        raise ValueError(f"{name} must be an http(s) URL")
     return url
 
 
@@ -171,7 +172,9 @@ def clean_item(item):
         "date": _clean_date(item.get("date"), "item date"),
         "time": _clean_time(item.get("time")),
         "event": event,
-        "map": _clean_url(item.get("map")),
+        # A place to look up (GVA, CERN, ULB Solbosch) or a link; the UI turns a
+        # place into a map search and only ever links http(s).
+        "map": _clean_text(item.get("map"), "map").strip(),
         "cost": _clean_cost(item.get("cost")),
     }
     for field in ITEM_TEXT_FIELDS:
@@ -195,6 +198,7 @@ def clean_trip(trip):
         "start_date": _clean_date(trip.get("start_date"), "start_date"),
         "end_date": _clean_date(trip.get("end_date"), "end_date"),
         "on_family_calendar": bool(trip.get("on_family_calendar", True)),
+        "trip_map": _clean_url(trip.get("trip_map"), "trip_map"),
         "items": [clean_item(i) for i in items],
         "created_at": _clean_text(trip.get("created_at"), "created_at") or None,
         "updated_at": _clean_text(trip.get("updated_at"), "updated_at") or None,
@@ -281,13 +285,25 @@ def _item_changes(old_items, new_items):
     return changes
 
 
+def _order_change(old_items, new_items):
+    """The row order, when rows both versions share were reordered."""
+    new_ids = {i["id"] for i in new_items}
+    old_order = [i["id"] for i in old_items if i["id"] in new_ids]
+    shared = set(old_order)
+    new_order = [i["id"] for i in new_items if i["id"] in shared]
+    if old_order == new_order:
+        return []
+    return [{"path": ["item_order"], "before": old_order, "after": new_order}]
+
+
 def _trip_changes(old, new):
     changes = []
     old_fields, new_fields = _tracked(old), _tracked(new)
     for field in sorted(set(old_fields) | set(new_fields)):
         if old_fields.get(field) != new_fields.get(field):
             changes.append({"path": [field], "before": old_fields.get(field), "after": new_fields.get(field)})
-    return changes + _item_changes(old.get("items", []), new.get("items", []))
+    old_items, new_items = old.get("items", []), new.get("items", [])
+    return changes + _item_changes(old_items, new_items) + _order_change(old_items, new_items)
 
 
 def diff_trips(old_trips, new_trips):
@@ -313,8 +329,11 @@ def diff_trips(old_trips, new_trips):
     return diffs
 
 
-def _append_history(history, diffs, source):
-    """Append one chained entry per diff to ``history`` (in place); return the new entries."""
+def _append_history(history, diffs, source, reverts=None):
+    """Append one chained entry per diff to ``history`` (in place); return the new entries.
+
+    ``reverts`` is the id of the entry an undo reverses, recorded on each new entry.
+    """
     prev = history[-1]["hash"] if history else ""
     at = _now_iso()
     added = []
@@ -328,6 +347,7 @@ def _append_history(history, diffs, source):
             "trip_name": trip.get("name", ""),
             "changes": changes,
             "snapshot": trip if action in ("create", "delete") else None,
+            "reverts": reverts,
             "prev": prev,
         }
         entry["hash"] = _entry_hash(entry)
@@ -358,16 +378,17 @@ def read_travel(drive_service, folder_id):
     return {"trips": _safe_trips(doc["trips"]), "history": doc["history"]}
 
 
-def save_trips(drive_service, folder_id, trips, source):
+def save_trips(drive_service, folder_id, trips, source, reverts=None):
     """Replace the stored trips with ``trips`` (already clean) and append the history.
 
-    ``source`` ("web" or "mcp") is recorded on each entry. Nothing is written when
-    nothing changed. Returns the full history after the write.
+    ``source`` ("web" or "mcp") is recorded on each entry, and ``reverts`` when the
+    write is an undo. Nothing is written when nothing changed. Returns the full
+    history after the write.
     """
     doc = _load(drive_service, folder_id)
     diffs = diff_trips(_safe_trips(doc["trips"]), trips)
     if diffs:
-        _append_history(doc["history"], diffs, source)
+        _append_history(doc["history"], diffs, source, reverts)
         doc["trips"] = trips
         content = json.dumps(doc, indent=2, ensure_ascii=False)
         plugin_common.config_transport(drive_service, folder_id, PLUGIN_ID).upload_file(TRAVEL_FILE, content)
@@ -461,10 +482,125 @@ def upcoming_summary(trips, today=None):
     return summary
 
 
-def history_for(history, trip_id=None, limit=_HISTORY_LIMIT):
-    """Newest-first entries, optionally for one trip."""
+def _entry_text(entry):
+    """What a history search matches: names, action, source, fields and values."""
+    searchable = {k: entry.get(k) for k in ("trip_name", "action", "source", "changes", "snapshot", "at")}
+    return json.dumps(searchable, ensure_ascii=False).lower()
+
+
+def history_for(history, trip_id=None, limit=_HISTORY_LIMIT, q=None):
+    """Newest-first entries, optionally for one trip and matching the text ``q``."""
     entries = [e for e in history if isinstance(e, dict) and (trip_id is None or e.get("trip_id") == trip_id)]
+    if q:
+        entries = [e for e in entries if q.lower() in _entry_text(e)]
     return list(reversed(entries))[:limit]
+
+
+# Itinerary order and undo
+#
+# Rows keep the order they were entered in, as the spreadsheet does: on a day
+# with a check-out, a train and a check-in, that order is the plan. A new row
+# goes after the last row on or before its date.
+
+
+def insert_in_date_order(items, item):
+    """Insert ``item`` after the last row dated on or before it (at the end if undated)."""
+    index = len(items)
+    if item.get("date"):
+        later = [n for n, other in enumerate(items) if (other.get("date") or "") > item["date"]]
+        index = later[0] if later else len(items)
+    items.insert(index, item)
+
+
+def move_in_items(items, item_id, before_item_id=None):
+    """Move a row before another one, or to the end of its own date. False if missing."""
+    item = _find(items, item_id)
+    if item is None or (before_item_id and _find(items, before_item_id) is None):
+        return False
+    items.remove(item)
+    if before_item_id:
+        items.insert(items.index(_find(items, before_item_id)), item)
+    else:
+        insert_in_date_order(items, item)
+    return True
+
+
+def _revert_order(trip, before, after):
+    rank = {item_id: n for n, item_id in enumerate(before)}
+    if [i["id"] for i in trip["items"] if i["id"] in rank] != after:
+        return False
+    trip["items"].sort(key=lambda i: rank.get(i["id"], len(rank)))
+    return True
+
+
+def _revert_field(record, field, before, after):
+    if record is None or record.get(field) != after:
+        return False
+    record[field] = before
+    return True
+
+
+def _revert_row(trip, item_id, before):
+    """An added row (``before`` None) is removed; a removed one is put back."""
+    item = _find(trip["items"], item_id)
+    if before is None and item is not None:
+        trip["items"].remove(item)
+        return True
+    if before is not None and item is None:
+        insert_in_date_order(trip["items"], clean_item(before))
+        return True
+    return False
+
+
+def _revert_change(trip, change):
+    """Undo one recorded change on ``trip`` in place; False if it changed again since."""
+    path, before, after = change["path"], change["before"], change["after"]
+    if path[0] == "item_order":
+        return _revert_order(trip, before, after)
+    if path[0] != "items":
+        return _revert_field(trip, path[0], before, after)
+    if len(path) == _ROW_PATH:
+        return _revert_row(trip, path[1], before)
+    return _revert_field(_find(trip["items"], path[1]), path[2], before, after)
+
+
+def revert_entry(trips, entry):
+    """The trips with one history entry undone (a new list); raises ValueError when it
+    cannot be: a field changed again since, or the trip it names is gone or back."""
+    trips = copy.deepcopy(trips)
+    trip = _find(trips, entry.get("trip_id"))
+    action = entry.get("action")
+    if action == "create":
+        if trip is None:
+            raise ValueError("that trip is already deleted")
+        trips.remove(trip)
+        return trips
+    if action == "delete":
+        if trip is not None:
+            raise ValueError("that trip exists again")
+        trips.append(clean_trip(entry["snapshot"]))
+        return trips
+    if trip is None:
+        raise ValueError("that trip was deleted since; undo the delete first")
+    stale = [".".join(c["path"][::2]) for c in reversed(entry.get("changes", [])) if not _revert_change(trip, c)]
+    if stale:
+        raise ValueError(f"changed again since ({', '.join(stale)}); undo the later change first")
+    trip["updated_at"] = _now_iso()
+    trips[trips.index(trip)] = clean_trip(trip)
+    return trips
+
+
+def undo_change(drive_service, folder_id, entry_id, source="mcp"):
+    """Undo one history entry and record the undo. Returns the new entries, or None if
+    no entry has that id; raises ValueError when it cannot be undone."""
+    doc = _load(drive_service, folder_id)
+    entry = next((e for e in doc["history"] if isinstance(e, dict) and e.get("id") == entry_id), None)
+    if entry is None:
+        return None
+    trips = revert_entry(_safe_trips(doc["trips"]), entry)
+    before = len(doc["history"])
+    history = save_trips(drive_service, folder_id, trips, source, reverts=entry_id)
+    return history[before:]
 
 
 # Mutations (MCP)
@@ -529,7 +665,7 @@ def add_item(drive_service, folder_id, trip_id, fields):
         trip = _find(trips, trip_id)
         if trip is None:
             return None
-        trip["items"].append(item)
+        insert_in_date_order(trip["items"], item)
         trip["updated_at"] = _now_iso()
         return item
 
@@ -547,10 +683,27 @@ def modify_item(drive_service, folder_id, trip_id, item_id, fields):
         if item is None:
             return None
         cleaned = clean_item({**item, **updates})
+        moved = cleaned["date"] != item["date"]
         item.clear()
         item.update(cleaned)
+        if moved:  # a new date puts it at the end of that day
+            trip["items"].remove(item)
+            insert_in_date_order(trip["items"], item)
         trip["updated_at"] = _now_iso()
         return item
+
+    return _mutate(drive_service, folder_id, change)
+
+
+def move_item(drive_service, folder_id, trip_id, item_id, before_item_id=None):
+    """Reorder one row (see ``move_in_items``). Returns the trip's items, or None."""
+
+    def change(trips):
+        trip = _find(trips, trip_id)
+        if trip is None or not move_in_items(trip["items"], item_id, before_item_id):
+            return None
+        trip["updated_at"] = _now_iso()
+        return trip["items"]
 
     return _mutate(drive_service, folder_id, change)
 
@@ -736,10 +889,12 @@ def register_mcp_tools(mcp, require_ctx):
         notes: str = "",
         status: str = "planned",
         on_family_calendar: bool = True,
+        trip_map: str = "",
     ) -> dict:
-        """Create a trip. Dates are YYYY-MM-DD; status is planned, booked, done or
-        cancelled; on_family_calendar puts it in the shared calendar feed.
-        Add itinerary rows afterwards with add_itinerary_item."""
+        """Create a trip. start_date is the departure date and end_date the return
+        date, as YYYY-MM-DD; status is planned, booked, done or cancelled;
+        on_family_calendar puts it in the shared calendar feed; trip_map is a link
+        to a map of the trip. Add itinerary rows afterwards with add_itinerary_item."""
         fields = {k: v for k, v in locals().items() if k in TRIP_TEXT_FIELDS or k in _TRIP_SCALARS}
         return _link(_call(add_trip, fields))
 
@@ -762,6 +917,7 @@ def register_mcp_tools(mcp, require_ctx):
         notes: str | None = None,
         status: str | None = None,
         on_family_calendar: bool | None = None,
+        trip_map: str | None = None,
     ) -> dict:
         """Change fields on a trip; only the ones given change. Pass "" to clear a
         text field. Every change is recorded in the trip's history."""
@@ -779,6 +935,25 @@ def register_mcp_tools(mcp, require_ctx):
         return {"status": "ok", "deleted": trip_id}
 
     @mcp.tool()
+    def list_itinerary(trip_id: str, date: str | None = None) -> list[dict]:
+        """A trip's itinerary rows in plan order, optionally only those on one date
+        (YYYY-MM-DD). Rows on a day keep the order they were planned in (check out,
+        then the train, then check in), which move_itinerary_item changes."""
+        trip = _call(get_trip, trip_id)
+        if trip is None:
+            raise ToolError(f"No trip found with id {trip_id}")
+        return [i for i in trip["items"] if date is None or i["date"] == date]
+
+    @mcp.tool()
+    def move_itinerary_item(trip_id: str, item_id: str, before_item_id: str | None = None) -> list[dict]:
+        """Reorder a row: put it just before before_item_id, or with no
+        before_item_id at the end of its own date. Returns the itinerary."""
+        items = _call(move_item, trip_id, item_id, before_item_id)
+        if items is None:
+            raise ToolError(f"No such item on trip {trip_id}")
+        return items
+
+    @mcp.tool()
     def add_itinerary_item(
         trip_id: str,
         date: str,
@@ -792,7 +967,7 @@ def register_mcp_tools(mcp, require_ctx):
         description: str = "",
         notes: str = "",
     ) -> dict:
-        """Add a row to a trip's itinerary.
+        """Add a row to a trip's itinerary, after the rows already on that date.
 
         Args:
             trip_id: The trip.
@@ -800,7 +975,7 @@ def register_mcp_tools(mcp, require_ctx):
             event: Arrive, Depart, Check In, Check Out, Rent Car, Return Car or Activity.
             city, country: Where.
             time: Local time as HH:MM (24-hour), or "".
-            map: An http(s) map link.
+            map: The place to look up on a map (an airport code, a venue) or a link.
             reservation: Confirmation number or booking reference.
             cost: Amount, a number.
             description, notes: Free text.
@@ -841,16 +1016,30 @@ def register_mcp_tools(mcp, require_ctx):
         return {"status": "ok", "deleted": item_id}
 
     @mcp.tool()
-    def travel_history(trip_id: str | None = None, limit: int = _HISTORY_LIMIT) -> dict:
+    def travel_history(trip_id: str | None = None, q: str | None = None, limit: int = _HISTORY_LIMIT) -> dict:
         """The change history, newest first: who changed what (source web or mcp),
-        when, with before and after values. Created and deleted trips carry a full
-        snapshot. chain_intact is false if the stored log was edited by hand."""
+        when, with before and after values; path names the field (["room"]), a row
+        (["items", id]) or a row's field (["items", id, "city"]). Created and
+        deleted trips carry a full snapshot; an undo names the entry it reverts.
+        q searches names, fields and values. chain_intact is false if the stored
+        log was edited by hand. Any entry's id can be passed to undo_travel_change."""
         ctx = require_ctx()
         history = read_travel(ctx["service"], ctx["folder_id"])["history"]
         return {
-            "entries": history_for(history, trip_id, max(1, min(limit, 500))),
+            "entries": history_for(history, trip_id, max(1, min(limit, 500)), q),
             "chain_intact": verify_history(history) is None,
         }
+
+    @mcp.tool()
+    def undo_travel_change(entry_id: str) -> list[dict]:
+        """Undo one history entry: restore a deleted trip, delete a created one, or
+        put changed fields and rows back. Refused if something it touched changed
+        again since (undo the later entry first). The undo is itself recorded,
+        naming the entry it reverts, so it can be undone too."""
+        entries = _call(undo_change, entry_id)
+        if entries is None:
+            raise ToolError(f"No history entry with id {entry_id}")
+        return entries
 
     @mcp.tool()
     def travel_calendar_ics() -> str:
