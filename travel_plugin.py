@@ -212,6 +212,16 @@ def _clean_choice(value, choices, name, default):
     return default if unset else value
 
 
+def _clean_bool(value, name, default):
+    """True or False; unset (None) is ``default``. A string such as "false" is refused,
+    not read as true."""
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be true or false")
+    return value
+
+
 def _clean_texts(record, fields):
     """The text ``fields`` of a trip or row, each checked by _clean_text."""
     return {field: _clean_text(record.get(field), field) for field in fields}
@@ -282,7 +292,7 @@ def clean_trip(trip):
         "status": _clean_choice(trip.get("status"), STATUSES, "status", "planned"),
         "start_date": _clean_date(trip.get("start_date"), "start_date"),
         "end_date": _clean_date(trip.get("end_date"), "end_date"),
-        "on_family_calendar": bool(trip.get("on_family_calendar", True)),
+        "on_family_calendar": _clean_bool(trip.get("on_family_calendar"), "on_family_calendar", True),
         "trip_map": _clean_url(trip.get("trip_map"), "trip_map"),
         "rates": _clean_rates(trip.get("rates")),
         # Set while the trip has a read-only share link; clearing it turns the links off.
@@ -356,9 +366,9 @@ def ecb_rates(get=requests.get):
 
 def _download_ecb(get):
     """The ECB's daily file as text, read no further than _RATES_MAX_BYTES (K1)."""
-    resp = get(ECB_RATES_URL, timeout=_RATES_TIMEOUT_S, stream=True)
-    resp.raise_for_status()
-    body = resp.raw.read(_RATES_MAX_BYTES + 1, decode_content=True)
+    with get(ECB_RATES_URL, timeout=_RATES_TIMEOUT_S, stream=True) as resp:
+        resp.raise_for_status()
+        body = resp.raw.read(_RATES_MAX_BYTES + 1, decode_content=True)
     if len(body) > _RATES_MAX_BYTES:
         raise ValueError("the ECB rates file is larger than expected")
     return body.decode("utf-8", "replace")

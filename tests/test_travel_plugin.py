@@ -475,6 +475,12 @@ class TestRates:
             def raise_for_status(self):
                 pass
 
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
         def get(url, timeout, stream):
             calls.append(url)
             return Resp()
@@ -703,6 +709,12 @@ def test_an_oversized_rates_file_is_refused(monkeypatch):
         def raise_for_status(self):
             pass
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
     with pytest.raises(ValueError):
         tp.ecb_rates(lambda url, timeout, stream: Resp())
 
@@ -719,3 +731,11 @@ def test_undo_refuses_to_drop_later_edits():
     with pytest.raises(ValueError):
         tp.revert_entry([renamed], {"action": "create", "trip_id": old["id"], "snapshot": old})
     assert tp.revert_entry([old], {"action": "create", "trip_id": old["id"], "snapshot": old}) == []
+
+
+def test_family_calendar_flag_must_be_a_boolean():
+    assert tp.clean_trip(_trip())["on_family_calendar"] is True
+    assert tp.clean_trip(_trip(on_family_calendar=False))["on_family_calendar"] is False
+    for bad in ("false", 0, 1):
+        with pytest.raises(ValueError):
+            tp.clean_trip(_trip(on_family_calendar=bad))

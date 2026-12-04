@@ -20,6 +20,7 @@
 
     // Debounce window before a local change is pushed to the cloud backend.
     const DISCUSSION_SYNC_DEBOUNCE_MS = 2000;
+    const TRAVEL_SYNC_DEBOUNCE_MS = 2000;
 
     // sessionStorage handoff key the OAuth callback writes a pending login to
     const PENDING_AUTH_KEY = 'acquacotta_pending_auth';
@@ -2246,7 +2247,7 @@
             if (!authStatus || !authStatus.logged_in) return;
             this._travelSyncPending = true;
             if (!isOnline) return;
-            this._travelSyncTimer = setTimeout(() => this.syncTravelToCloud(), DISCUSSION_SYNC_DEBOUNCE_MS);
+            this._travelSyncTimer = setTimeout(() => this.syncTravelToCloud(), TRAVEL_SYNC_DEBOUNCE_MS);
         },
 
         syncTravelToCloud: async function() {
