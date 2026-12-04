@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.39.0] - 2026-12-04
+
 ### Added
 
 - Travel plugin (#291, spec 017): a Travel tab that replaces the trip spreadsheet and the
