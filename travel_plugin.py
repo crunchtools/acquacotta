@@ -590,7 +590,13 @@ def _today():
 
 
 def trip_total(trip):
-    return round(sum(i["cost"] or 0 for i in trip.get("items", [])), 2)
+    """A trip's itinerary costs per currency, ``{"USD": 1470.0, "EUR": 580.0}``,
+    rounded to cents. Cancelled rows don't count, as in the app's total."""
+    totals = {}
+    for item in trip.get("items", []):
+        if item["cost"] is not None and item["status"] != "Cancelled":
+            totals[item["currency"]] = totals.get(item["currency"], 0) + item["cost"]
+    return {currency: round(amount, 2) for currency, amount in totals.items()}
 
 
 def is_upcoming(trip, today=None):
@@ -626,18 +632,19 @@ def query_trips(drive_service, folder_id, upcoming=False, q=None):
 
 
 def get_trip(drive_service, folder_id, trip_id):
+    """The trip ``trip_id`` from the user's travel file in Drive, or None."""
     return next((t for t in read_travel(drive_service, folder_id)["trips"] if t["id"] == trip_id), None)
 
 
 def shared_trip(trips, trip_id, share_id):
     """The trip a share link names, while it still carries that link's share id; else None."""
-    trip = next((t for t in trips if t["id"] == trip_id), None)
+    trip = _find(trips, trip_id)
     return trip if trip and trip.get("share_id") and trip["share_id"] == share_id else None
 
 
 def upcoming_summary(trips, today=None):
     """What the Todo travel list used to hold, per upcoming trip: dates, hotel and room,
-    airport and parking, plus days until departure and the itinerary's total cost."""
+    airport and parking, plus days until departure and the itinerary's cost per currency."""
     today = today or _today()
     summary = []
     for trip in sorted((t for t in trips if is_upcoming(t, today)), key=_sort_key):
@@ -809,7 +816,7 @@ def _find(trips, trip_id):
 
 def modify_trip(drive_service, folder_id, trip_id, fields):
     """Apply the non-None ``fields`` to a trip. Returns it, or None if not found."""
-    allowed = {*TRIP_TEXT_FIELDS, "status", "start_date", "end_date", "on_family_calendar"}
+    allowed = {*TRIP_TEXT_FIELDS, *_TRIP_SCALARS}
     updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
 
     def change(trips):
@@ -1048,7 +1055,7 @@ def register_mcp_tools(mcp, require_ctx):
     @mcp.tool()
     def travel_summary() -> list[dict]:
         """The upcoming trips at a glance, soonest first: dates, days until departure,
-        destination, hotel and room, airport and parking, flight and total cost.
+        destination, hotel and room, airport and parking, flight and the itinerary's cost per currency.
         This is what the old Todo "Travel" list held."""
         ctx = require_ctx()
         return upcoming_summary(read_travel(ctx["service"], ctx["folder_id"])["trips"])

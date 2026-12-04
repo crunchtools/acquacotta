@@ -1636,7 +1636,8 @@ def api_save_travel():
             return jsonify({"error": _client_message(ve)}), HTTPStatus.BAD_REQUEST
         history = travel_plugin.save_trips(drive_service, folder_id, trips, "web")
         return jsonify({"status": "ok", "history": history})
-    except HttpError:
+    except HttpError as e:
+        app.logger.error("Saving trips to Drive failed: %s", _log_safe(e))
         return jsonify({"error": "Google Drive request failed"}), HTTPStatus.INTERNAL_SERVER_ERROR
 
 
@@ -1702,7 +1703,7 @@ def api_travel_shared(token):
         else:  # a dev server's sample trip: the sample file has no share ids
             trip = next((t for t in travel_plugin.read_sample() or [] if t["id"] == link["trip_id"]), None)
     except Exception as e:
-        app.logger.warning(f"Shared trip unreachable: {e}")
+        app.logger.warning("Shared trip unreachable: %s", _log_safe(e))
         return jsonify({"error": "The trip can't be reached right now."}), HTTPStatus.BAD_GATEWAY
     if not trip:
         return gone

@@ -198,7 +198,17 @@ class TestQueries:
         trips = [
             tp.clean_trip(_trip(name="Past", start_date="2027-01-01", end_date="2027-01-03")),
             tp.clean_trip(
-                _trip(room="707", parking="3B North", airport="CLE", items=[_item(cost=100), _item(cost=20.5)])
+                _trip(
+                    room="707",
+                    parking="3B North",
+                    airport="CLE",
+                    items=[
+                        _item(cost=100),
+                        _item(cost=20.5),
+                        _item(cost=580, currency="EUR"),
+                        _item(cost=999, status="Cancelled"),
+                    ],
+                )
             ),
             tp.clean_trip(_trip(name="Cancelled", status="cancelled")),
             tp.clean_trip(_trip(name="Someday", start_date=None, end_date=None)),
@@ -207,7 +217,7 @@ class TestQueries:
         assert [s["name"] for s in summary] == ["Fool's Ride", "Someday"]
         assert summary[0]["days_until"] == 21
         assert summary[0]["room"] == "707" and summary[0]["parking"] == "3B North"
-        assert summary[0]["total_cost"] == 120.5
+        assert summary[0]["total_cost"] == {"USD": 120.5, "EUR": 580}
 
     def test_query_trips_text_search_reaches_itinerary(self, store):
         tp.save_trips(None, "f", [tp.clean_trip(_trip(items=[_item(city="Reykjavik")])), tp.clean_trip(_trip())], "web")
@@ -568,3 +578,77 @@ class TestShare:
 
         monkeypatch.setattr(mcp_tokens, "drive_service", refused)
         assert client.get(f"/api/travel/share/{token}").status_code == 502
+
+
+def test_update_trip_sets_the_trip_map(store):
+    trip = tp.add_trip(None, "f", {"name": "FOSDEM"})
+    tp.modify_trip(None, "f", trip["id"], {"trip_map": "https://maps.example.com/fosdem"})
+    assert tp.get_trip(None, "f", trip["id"])["trip_map"] == "https://maps.example.com/fosdem"
+
+
+class TestTravelRoutes:
+    """The travel endpoints: login, Drive folder, validation and Drive errors."""
+
+    @pytest.fixture
+    def drive(self, monkeypatch, store):
+        import app as app_module
+
+        monkeypatch.setattr(app_module, "_plugin_drive_context", lambda: ("svc", "folder"))
+        return store
+
+    def test_sync_needs_a_login(self, client):
+        assert client.get("/api/travel/sync").status_code == 401
+        assert client.post("/api/travel/sync", json={"trips": []}).status_code == 401
+
+    def test_sync_round_trip(self, authenticated_session, drive):
+        trip = tp.clean_trip(_trip())
+        res = authenticated_session.post("/api/travel/sync", json={"trips": [trip]})
+        assert res.status_code == 200 and res.get_json()["history"][0]["action"] == "create"
+        got = authenticated_session.get("/api/travel/sync").get_json()
+        assert [t["name"] for t in got["trips"]] == [trip["name"]]
+
+    def test_sync_without_a_folder(self, authenticated_session, monkeypatch):
+        import app as app_module
+
+        monkeypatch.setattr(app_module, "_plugin_drive_context", lambda: (None, None))
+        assert authenticated_session.get("/api/travel/sync").get_json() == {"trips": [], "history": []}
+        assert authenticated_session.post("/api/travel/sync", json={"trips": []}).status_code == 400
+
+    def test_sync_refuses_a_bad_trip(self, authenticated_session, drive):
+        res = authenticated_session.post("/api/travel/sync", json={"trips": [{"id": "x", "name": "Bad"}]})
+        assert res.status_code == 400
+
+    def test_drive_error_on_save_is_a_500(self, authenticated_session, drive, monkeypatch):
+        from googleapiclient.errors import HttpError
+
+        def fail(*args, **kwargs):
+            raise HttpError(type("Resp", (), {"status": 503, "reason": "down"})(), b"down")
+
+        monkeypatch.setattr(tp, "save_trips", fail)
+        assert authenticated_session.post("/api/travel/sync", json={"trips": []}).status_code == 500
+
+    def test_sample_is_404_unless_configured(self, client, monkeypatch, tmp_path):
+        monkeypatch.delenv(tp.SAMPLE_ENV, raising=False)
+        assert client.get("/api/travel/sample").status_code == 404
+        sample = tmp_path / "trips.json"
+        sample.write_text(json.dumps({"trips": [tp.clean_trip(_trip())]}))
+        monkeypatch.setenv(tp.SAMPLE_ENV, str(sample))
+        assert client.get("/api/travel/sample").get_json()["trips"][0]["name"] == "Fool's Ride"
+        sample.write_text("not json")
+        assert client.get("/api/travel/sample").status_code == 500
+
+    def test_rates_are_null_when_the_ecb_is_unreachable(self, client, monkeypatch):
+        import requests
+
+        def down():
+            raise requests.ConnectionError("no route")
+
+        monkeypatch.setattr(tp, "ecb_rates", down)
+        res = client.get("/api/travel/rates")
+        assert res.status_code == 200 and res.get_json() == {"date": None, "rates": None}
+
+    def test_calendar_needs_no_login(self, client):
+        res = client.post("/api/travel/calendar.ics", json={"trips": [tp.clean_trip(_trip())]})
+        assert res.status_code == 200 and res.mimetype == "text/calendar"
+        assert b"BEGIN:VCALENDAR" in res.data
+        assert client.post("/api/travel/calendar.ics", json={"trips": [{"id": "x"}]}).status_code == 400
