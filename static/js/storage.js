@@ -21,6 +21,7 @@
     // Debounce window before a local change is pushed to the cloud backend.
     const DISCUSSION_SYNC_DEBOUNCE_MS = 2000;
     const TRAVEL_SYNC_DEBOUNCE_MS = 2000;
+    const TRAVEL_WRITER_KEY = 'acquacotta-travel-writer';
 
     // sessionStorage handoff key the OAuth callback writes a pending login to
     const PENDING_AUTH_KEY = 'acquacotta_pending_auth';
@@ -2250,6 +2251,31 @@
             this._travelSyncTimer = setTimeout(() => this.syncTravelToCloud(), TRAVEL_SYNC_DEBOUNCE_MS);
         },
 
+        // This tab's id on the server's history entries, so its own earlier writes
+        // never count as changes it hasn't seen. Kept for the tab's life, reloads too.
+        _travelWriter: function() {
+            if (!this._writerId) {
+                try { this._writerId = sessionStorage.getItem(TRAVEL_WRITER_KEY); } catch (e) { console.warn('No sessionStorage for the travel writer id (kept in memory):', e); }
+                if (!this._writerId) {
+                    this._writerId = generateUUID();
+                    try { sessionStorage.setItem(TRAVEL_WRITER_KEY, this._writerId); } catch (e) { console.warn('Could not keep the travel writer id across reloads:', e); }
+                }
+            }
+            return this._writerId;
+        },
+
+        // The newest entry of the server's history this device holds: the one no
+        // other entry names as its `prev`. Null before the first pull.
+        _travelBase: async function() {
+            const server = (await getAllFromStore(STORES.TRAVEL_HISTORY)).filter(e => !e.pending && e.hash);
+            const prevs = new Set(server.map(e => e.prev));
+            const newest = server.find(e => !prevs.has(e.hash));
+            return newest ? newest.id : null;
+        },
+
+        // Push the trips with the history this device has seen; the server lays
+        // them over what it holds without undoing changes made since (an agent's
+        // over MCP, another tab's) and sends the merged trips back.
         syncTravelToCloud: async function() {
             this._travelSyncTimer = null;
             if (!authStatus || !authStatus.logged_in || !isOnline) return;
@@ -2257,14 +2283,24 @@
                 const trips = await getAllFromStore(STORES.TRIPS);
                 const res = await authenticatedFetch('/api/travel/sync', {
                     method: 'POST',
-                    body: JSON.stringify({ trips })
+                    body: JSON.stringify({ trips, base: await this._travelBase(), writer: this._travelWriter() })
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const payload = await res.json();
-                // The server's log replaces the pending local entries it now covers.
-                await this._replaceTravelHistory(payload.history);
-                this._lastTravelSignature = this._travelSignature(trips);
-                if (!this._travelSyncTimer) this._travelSyncPending = false;
+                // An edit made while this was in flight keeps the local copy (and its
+                // pending entries) until the next sync, which carries it.
+                if (!this._travelSyncTimer) {
+                    const merged = payload.trips || trips;
+                    const mergedIds = new Set(merged.map(t => t.id));
+                    await bulkDelete(STORES.TRIPS, trips.filter(t => !mergedIds.has(t.id)).map(t => t.id));
+                    await bulkPut({ [STORES.TRIPS]: merged });
+                    await this._replaceTravelHistory(payload.history);
+                    this._lastTravelSignature = this._travelSignature(merged);
+                    this._travelSyncPending = false;
+                    if (this._travelSignature(trips) !== this._lastTravelSignature) {
+                        global.dispatchEvent(new CustomEvent('acquacotta-travel-merged'));
+                    }
+                }
                 this._travelSyncFailures = 0;
             } catch (e) {
                 this._travelSyncFailures = (this._travelSyncFailures || 0) + 1;

@@ -1619,10 +1619,15 @@ def api_get_travel():
 def api_save_travel():
     """Replace the caller's trips (full replace, like /api/discussions/sync).
 
-    Request body: ``{"trips": [...]}``; any ``history`` sent is ignored, because the
-    server writes the history itself from the diff. Response: ``{"status": "ok",
-    "history": [...]}`` with the full history after the write. 400 on a malformed
-    payload or no Drive folder; 500 on a Drive API error.
+    Request body: ``{"trips": [...], "base", "writer"}``; any ``history`` sent is
+    ignored, because the server writes the history itself from the diff. ``base`` is
+    the newest history entry id the browser holds and ``writer`` its tab's id: with
+    them the list is laid over the stored one without undoing changes the browser
+    has not seen (``travel_plugin.rebase_trips``), and the response carries the
+    merged ``trips``. Without ``base`` (a page loaded before rebasing) it is a plain
+    replace. Response: ``{"status": "ok", "history": [...]}`` plus ``trips`` when
+    rebased. 400 on a malformed payload or no Drive folder; 500 on a Drive API error;
+    503 while another write to the same file holds it too long.
     """
     if not is_logged_in():
         return jsonify({"error": "Not logged in"}), HTTPStatus.UNAUTHORIZED
@@ -1630,12 +1635,21 @@ def api_save_travel():
         drive_service, folder_id = _plugin_drive_context()
         if not folder_id:
             return jsonify({"error": "No folder_id configured"}), HTTPStatus.BAD_REQUEST
+        sync_request = get_request_data()
         try:
-            trips = travel_plugin.validate_sync_payload(get_request_data())
+            trips = travel_plugin.validate_sync_payload(sync_request)
         except ValueError as ve:
             return jsonify({"error": _client_message(ve)}), HTTPStatus.BAD_REQUEST
-        history = travel_plugin.save_trips(drive_service, folder_id, trips, "web")
-        return jsonify({"status": "ok", "history": history})
+        if "base" not in sync_request:
+            history = travel_plugin.save_trips(drive_service, folder_id, trips, "web")
+            return jsonify({"status": "ok", "history": history})
+        synced = travel_plugin.sync_from_web(
+            drive_service, folder_id, trips, sync_request.get("base"), sync_request.get("writer")
+        )
+        return jsonify({"status": "ok", **synced})
+    except TimeoutError as e:
+        app.logger.warning("Travel write timed out: %s", _log_safe(e))
+        return jsonify({"error": "Your trips are being saved elsewhere; try again"}), HTTPStatus.SERVICE_UNAVAILABLE
     except HttpError as e:
         app.logger.error("Saving trips to Drive failed: %s", _log_safe(e))
         return jsonify({"error": "Google Drive request failed"}), HTTPStatus.INTERNAL_SERVER_ERROR

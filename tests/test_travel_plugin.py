@@ -3,6 +3,8 @@
 import asyncio
 import copy
 import json
+import threading
+import time
 import uuid
 from datetime import date
 
@@ -739,3 +741,110 @@ def test_family_calendar_flag_must_be_a_boolean():
     for bad in ("false", 0, 1):
         with pytest.raises(ValueError):
             tp.clean_trip(_trip(on_family_calendar=bad))
+
+
+class TestRebase:
+    """A browser's stale full list never undoes a change it has not seen (#295)."""
+
+    @pytest.fixture(autouse=True)
+    def locks(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(tp, "_LOCK_DIR", tmp_path / "locks")
+
+    def _browser_view(self):
+        """The stored trips and the newest history id, as a browser pulls them."""
+        doc = tp.read_travel(None, "f")
+        return copy.deepcopy(doc["trips"]), doc["history"][-1]["id"]
+
+    def test_an_mcp_row_survives_a_stale_browser_sync(self, store):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        trips, base = self._browser_view()
+        tp.add_item(None, "f", trip["id"], {"date": "2026-12-08", "type": "Activity", "description": "LSE"})
+        trips[0]["room"] = "707"  # the browser's edit, made on its stale copy
+        synced = tp.sync_from_web(None, "f", trips, base, "tab-1")
+        [merged] = synced["trips"]
+        assert merged["room"] == "707"
+        assert [i["description"] for i in merged["items"]] == ["LSE"]
+        assert tp.read_travel(None, "f")["trips"][0] == merged
+
+    def test_an_unseen_field_change_wins_over_the_stale_value(self, store):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        trips, base = self._browser_view()
+        tp.modify_trip(None, "f", trip["id"], {"name": "London client visit"})
+        trips[0]["parking"] = "3B"
+        [merged] = tp.sync_from_web(None, "f", trips, base, "tab-1")["trips"]
+        assert (merged["name"], merged["parking"]) == ("London client visit", "3B")
+
+    def test_a_tab_does_not_trip_over_its_own_writes(self, store):
+        tp.add_trip(None, "f", {"name": "London"})
+        trips, base = self._browser_view()
+        trips[0]["room"] = "707"
+        tp.sync_from_web(None, "f", trips, base, "tab-1")
+        trips[0]["room"] = "708"  # edited again before this tab pulled its own write back
+        [merged] = tp.sync_from_web(None, "f", trips, base, "tab-1")["trips"]
+        assert merged["room"] == "708"
+
+    def test_trips_created_or_deleted_since_stay_that_way(self, store):
+        gone = tp.add_trip(None, "f", {"name": "Old"})
+        trips, base = self._browser_view()
+        tp.remove_trip(None, "f", gone["id"])
+        added = tp.add_trip(None, "f", {"name": "New"})
+        synced = tp.sync_from_web(None, "f", trips, base, "tab-1")
+        assert [t["id"] for t in synced["trips"]] == [added["id"]]
+
+    def test_the_browser_still_deletes_and_reorders_what_it_saw(self, store):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        for n in range(3):
+            tp.add_item(None, "f", trip["id"], {"date": "2026-12-08", "description": f"r{n}"})
+        trips, base = self._browser_view()
+        tp.modify_trip(None, "f", trip["id"], {"parking": "3B"})
+        items = trips[0]["items"]
+        trips[0]["items"] = [items[2], items[0]]  # r1 deleted, r2 dragged first
+        [merged] = tp.sync_from_web(None, "f", trips, base, "tab-1")["trips"]
+        assert [i["description"] for i in merged["items"]] == ["r2", "r0"]
+        assert merged["parking"] == "3B"
+
+    def test_no_base_sees_nothing(self, store):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        stale = [{**copy.deepcopy(trip), "name": "Renamed offline"}]
+        tp.add_item(None, "f", trip["id"], {"date": "2026-12-08", "description": "LSE"})
+        [merged] = tp.sync_from_web(None, "f", stale, None, "tab-2")["trips"]
+        assert merged["name"] == "London"  # every stored change counts as unseen
+        assert [i["description"] for i in merged["items"]] == ["LSE"]
+
+    def test_concurrent_mcp_writers_do_not_lose_a_change(self, monkeypatch, tmp_path):
+        state = {"files": {}}
+
+        class Slow(FakeTransport):
+            def download_file(self, filename):
+                content = super().download_file(filename)
+                time.sleep(0.05)  # both writers read before either writes, unless serialized
+                return content
+
+        monkeypatch.setattr(tp.plugin_common, "config_transport", lambda *a: Slow(state))
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        writers = [
+            threading.Thread(target=tp.modify_trip, args=(None, "f", trip["id"], {"room": "707"})),
+            threading.Thread(target=tp.modify_trip, args=(None, "f", trip["id"], {"parking": "3B"})),
+        ]
+        for w in writers:
+            w.start()
+        for w in writers:
+            w.join()
+        [stored] = tp.read_travel(None, "f")["trips"]
+        assert (stored["room"], stored["parking"]) == ("707", "3B")
+
+    def test_a_busy_file_times_out(self, monkeypatch):
+        monkeypatch.setattr(tp, "_LOCK_TIMEOUT_S", 0.1)
+        with tp._writer_lock("f"), pytest.raises(TimeoutError), tp._writer_lock("f"):
+            pass  # a second writer (another process holds the same lock file) waits, then gives up
+
+    def test_sync_endpoint_rebases_when_given_a_base(self, authenticated_session, store, monkeypatch):
+        import app as app_module
+
+        monkeypatch.setattr(app_module, "_plugin_drive_context", lambda: ("svc", "f"))
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        trips, base = self._browser_view()
+        tp.add_item(None, "f", trip["id"], {"date": "2026-12-08", "description": "LSE"})
+        res = authenticated_session.post("/api/travel/sync", json={"trips": trips, "base": base, "writer": "t"})
+        assert res.status_code == 200
+        assert [i["description"] for i in res.get_json()["trips"][0]["items"]] == ["LSE"]

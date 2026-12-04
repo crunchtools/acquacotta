@@ -6,23 +6,30 @@ the hotel room, the airport parking spot and the dates of each trip. A trip carr
 those as real fields, and its itinerary rows live inside it.
 
 The document is ``plugins/travel/data.json`` in the user's Drive, as
-``{"trips": [...], "history": [...]}``. The web UI pushes the whole ``trips`` list
-(full replace, like Discussions); MCP tools read, mutate and write it back.
+``{"trips": [...], "history": [...]}``. The web UI pushes its whole ``trips`` list
+and MCP tools read, mutate and write it back. The two are separate processes and
+Drive has no conditional write, so every read-modify-write holds a per-user lock
+(``_writer_lock``), and a browser's list is laid over the stored one without
+undoing changes it has not seen yet (``rebase_trips``).
 
-History is the server's, never the client's. Every write goes through
-``save_trips``, which diffs the stored trips against the new ones and appends one
-entry per created, changed or deleted trip. A sync payload's own ``history`` is
+History is the server's, never the client's. Every write goes through ``_write``,
+which diffs the stored trips against the new ones and appends one entry per
+created, changed or deleted trip. A sync payload's own ``history`` is
 ignored, so no client can drop or rewrite an entry. Each entry carries the hash of
 the one before it, so an edit made to the Drive file by hand shows up as a broken
 chain (``verify_history``).
 """
 
+import contextlib
 import copy
+import fcntl
 import hashlib
 import json
 import logging
 import os
 import re
+import tempfile
+import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -528,10 +535,12 @@ def diff_trips(old_trips, new_trips):
     return diffs
 
 
-def _append_history(history, diffs, source, reverts=None):
+def _append_history(history, diffs, source, reverts=None, writer=None):
     """Append one chained entry per diff to ``history`` (in place); return the new entries.
 
-    ``reverts`` is the id of the entry an undo reverses, recorded on each new entry.
+    ``reverts`` is the id of the entry an undo reverses, recorded on each new entry;
+    ``writer`` is the browser tab that made a web write, so its own later syncs do not
+    count it as a change they have not seen.
     """
     prev = history[-1]["hash"] if history else ""
     at = _now_iso()
@@ -549,6 +558,8 @@ def _append_history(history, diffs, source, reverts=None):
             "reverts": reverts,
             "prev": prev,
         }
+        if writer:
+            entry["writer"] = writer
         entry["hash"] = _entry_hash(entry)
         prev = entry["hash"]
         history.append(entry)
@@ -577,34 +588,197 @@ def read_travel(drive_service, folder_id):
     return {"trips": _safe_trips(doc["trips"]), "history": doc["history"]}
 
 
+# One writer at a time per user: the web app's workers and the MCP server share
+# this container, so a lock file there serializes them.
+_LOCK_DIR = Path(tempfile.gettempdir()) / "acquacotta-travel-locks"
+_LOCK_TIMEOUT_S = 60
+_LOCK_POLL_S = 0.05
+_MAX_WRITER = 64
+
+
+@contextlib.contextmanager
+def _writer_lock(folder_id):
+    """Hold the user's travel lock; raises TimeoutError after _LOCK_TIMEOUT_S (K1)."""
+    _LOCK_DIR.mkdir(exist_ok=True)
+    path = _LOCK_DIR / (hashlib.sha256(str(folder_id).encode()).hexdigest()[:32] + ".lock")
+    with open(path, "a", encoding="utf-8") as handle:
+        deadline = time.monotonic() + _LOCK_TIMEOUT_S
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("the travel file is busy; try again") from None
+                time.sleep(_LOCK_POLL_S)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _write(drive_service, folder_id, build, source, reverts=None, writer=None):
+    """Read, change and write the document under the user's lock.
+
+    ``build(trips, history)`` gets the stored trips (a copy it may change) and
+    history and returns ``(new_trips, result)``. The diff is recorded in the history
+    and the document uploaded; nothing is written when nothing changed. Returns
+    ``(trips, history, result)`` as they stand after the write.
+    """
+    with _writer_lock(folder_id):
+        doc = _load(drive_service, folder_id)
+        current = _safe_trips(doc["trips"])
+        trips, result = build(copy.deepcopy(current), doc["history"])
+        diffs = diff_trips(current, trips)
+        if diffs:
+            _append_history(doc["history"], diffs, source, reverts, writer)
+            doc["trips"] = trips
+            content = json.dumps(doc, indent=2, ensure_ascii=False)
+            plugin_common.config_transport(drive_service, folder_id, PLUGIN_ID).upload_file(TRAVEL_FILE, content)
+        return trips, doc["history"], result
+
+
 def save_trips(drive_service, folder_id, trips, source, reverts=None):
     """Replace the stored trips with ``trips`` (already clean) and append the history.
 
-    ``source`` ("web" or "mcp") is recorded on each entry, and ``reverts`` when the
-    write is an undo. Nothing is written when nothing changed. Returns the full
-    history after the write.
+    A plain replace, for a client that sends no history cursor (a page loaded
+    before rebasing existed). ``source`` ("web" or "mcp") is recorded on each
+    entry, and ``reverts`` when the write is an undo. Returns the full history.
     """
-    doc = _load(drive_service, folder_id)
-    diffs = diff_trips(_safe_trips(doc["trips"]), trips)
-    if diffs:
-        _append_history(doc["history"], diffs, source, reverts)
-        doc["trips"] = trips
-        content = json.dumps(doc, indent=2, ensure_ascii=False)
-        plugin_common.config_transport(drive_service, folder_id, PLUGIN_ID).upload_file(TRAVEL_FILE, content)
-    return doc["history"]
+    return _write(drive_service, folder_id, lambda _stored, _history: (trips, None), source, reverts)[1]
+
+
+def sync_from_web(drive_service, folder_id, trips, base, writer):
+    """A browser's whole trips list, laid over the stored trips (``rebase_trips``).
+
+    ``base`` is the id of the newest history entry the browser holds and ``writer``
+    its tab's id. Returns ``{"trips", "history"}`` after the write, so the browser
+    takes in what it had not seen.
+    """
+    base = base if isinstance(base, str) else None
+    writer = writer if isinstance(writer, str) and len(writer) <= _MAX_WRITER else None
+    merged, history, _ = _write(
+        drive_service,
+        folder_id,
+        lambda stored, log: (rebase_trips(stored, log, trips, base, writer), None),
+        "web",
+        writer=writer,
+    )
+    return {"trips": merged, "history": history}
 
 
 def _mutate(drive_service, folder_id, change):
-    """Read the trips, apply ``change(trips)`` to a copy, and save it as an MCP write.
+    """Apply ``change(trips)`` to the stored trips under the lock, as an MCP write.
 
     ``change`` returns the value handed back to the caller; returning None means
     "not found" and writes nothing.
     """
-    trips = copy.deepcopy(read_travel(drive_service, folder_id)["trips"])
-    result = change(trips)
-    if result is not None:
-        save_trips(drive_service, folder_id, trips, "mcp")
-    return result
+
+    def build(trips, _history):
+        untouched = copy.deepcopy(trips)
+        result = change(trips)
+        return (trips if result is not None else untouched), result
+
+    return _write(drive_service, folder_id, build, "mcp")[2]
+
+
+# Rebasing a browser's list: what it has not seen stays
+
+
+def _unseen_paths(history, base, writer):
+    """Per trip id, the paths changed after ``base`` by anyone but ``writer``.
+
+    A created or deleted trip is ``("*",)``: the whole trip. With no ``base`` (or
+    one the history no longer holds) every entry is unseen.
+    """
+    ids = [e.get("id") for e in history if isinstance(e, dict)]
+    start = ids.index(base) + 1 if base in ids else 0
+    touched = {}
+    for entry in history[start:]:
+        if not isinstance(entry, dict) or (writer and entry.get("writer") == writer):
+            continue
+        paths = touched.setdefault(entry.get("trip_id"), set())
+        if entry.get("action") == "update":
+            paths.update(tuple(c["path"]) for c in entry.get("changes") or [])
+        else:
+            paths.add(("*",))
+    return touched
+
+
+def _place_order(items, order):
+    """Put the rows ``order`` names into the slots they hold, in that order; rows it
+    does not name (added since) stay where they are."""
+    wanted = [item_id for item_id in order if _find(items, item_id)]
+    named = set(wanted)
+    slots = [n for n, item in enumerate(items) if item["id"] in named]
+    by_id = {item["id"]: item for item in items}
+    for slot, item_id in zip(slots, wanted, strict=True):
+        items[slot] = by_id[item_id]
+
+
+def _insert_after_neighbour(items, row, sent_items):
+    """Insert ``row`` after the row it follows in the browser's list, or first."""
+    ids = [i["id"] for i in sent_items]
+    earlier = ids[: ids.index(row["id"])]
+    anchor = next((_find(items, i) for i in reversed(earlier) if _find(items, i)), None)
+    items.insert(items.index(anchor) + 1 if anchor else 0, copy.deepcopy(row))
+
+
+def _apply_sent(trip, change, sent):
+    """Apply one change from the browser's copy ``sent`` to ``trip`` in place."""
+    path, after, items = change["path"], change["after"], trip["items"]
+    if path[0] == "item_order":
+        _place_order(items, after)
+    elif path[0] != "items":
+        trip[path[0]] = after
+    elif len(path) == _ROW_PATH:
+        row = _find(items, path[1])
+        if after is None and row is not None:
+            items.remove(row)
+        elif after is not None and row is None:
+            _insert_after_neighbour(items, after, sent["items"])
+    else:
+        row = _find(items, path[1])
+        if row is not None:
+            row[path[2]] = after
+
+
+def _lay_over(stored, sent, touched):
+    """The stored trip with the browser's changes to it, except where they would
+    undo a change the browser has not seen."""
+    trip = copy.deepcopy(stored)
+    for change in _trip_changes(stored, sent):
+        path = tuple(change["path"])
+        # Skip a change on, over or under a path changed since the browser looked.
+        if not any(u == ("*",) or u[: len(path)] == path or path[: len(u)] == u for u in touched):
+            _apply_sent(trip, change, sent)
+    for field in _UNTRACKED:
+        if field != "created_at":
+            trip[field] = sent.get(field)
+    return trip
+
+
+def rebase_trips(stored, history, sent, base=None, writer=None):
+    """The browser's trips ``sent`` laid over the ``stored`` ones.
+
+    A full list from a browser is built on what it last pulled (``base``), so a
+    change made since by MCP (or another tab) is missing from it. Taken as it is,
+    it would undo that change; instead every trip with an unseen change keeps it and
+    takes the browser's other edits, a trip created since is kept, and one deleted
+    since stays deleted. Trips nobody else touched are the browser's as sent.
+    """
+    unseen = _unseen_paths(history, base, writer)
+    by_id = {t["id"]: t for t in stored}
+    merged, sent_ids = [], set()
+    for trip in sent:
+        sent_ids.add(trip["id"])
+        before, touched = by_id.get(trip["id"]), unseen.get(trip["id"])
+        if not touched:
+            merged.append(trip)
+        elif before is not None:
+            merged.append(_lay_over(before, trip, touched))
+    merged.extend(t for t in stored if t["id"] not in sent_ids and t["id"] in unseen)
+    return merged
 
 
 # Queries
@@ -816,14 +990,15 @@ def revert_entry(trips, entry):
 def undo_change(drive_service, folder_id, entry_id, source="mcp"):
     """Undo one history entry and record the undo. Returns the new entries, or None if
     no entry has that id; raises ValueError when it cannot be undone."""
-    doc = _load(drive_service, folder_id)
-    entry = next((e for e in doc["history"] if isinstance(e, dict) and e.get("id") == entry_id), None)
-    if entry is None:
-        return None
-    trips = revert_entry(_safe_trips(doc["trips"]), entry)
-    before = len(doc["history"])
-    history = save_trips(drive_service, folder_id, trips, source, reverts=entry_id)
-    return history[before:]
+
+    def build(trips, history):
+        entry = next((e for e in history if isinstance(e, dict) and e.get("id") == entry_id), None)
+        if entry is None:
+            return trips, None
+        return revert_entry(trips, entry), len(history)
+
+    _trips, history, before = _write(drive_service, folder_id, build, source, reverts=entry_id)
+    return None if before is None else history[before:]
 
 
 # Mutations (MCP)

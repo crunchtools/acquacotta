@@ -9976,6 +9976,9 @@
             if (await Storage.loadTravelFromCloud({ onlyIfChanged: true })) loadTravel();
         }
 
+        // A sync that took in changes made elsewhere (an agent's, another tab's).
+        window.addEventListener('acquacotta-travel-merged', () => { if (!document.hidden) loadTravel(); });
+
         function startTravelAutoRefresh() {
             if (_travelRefreshTimer) return;
             _travelRefreshTimer = setInterval(() => {
