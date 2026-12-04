@@ -16,8 +16,7 @@ All notable changes to this project are documented here. The format follows
   new trip with its name ready to type, and the name, dates, destination, status and
   family-calendar toggle all edit in the trip's header. Share makes a read-only link to
   one trip that stays live as it changes and still opens offline once seen; Stop sharing
-  turns every link sent off. Each
-  trip card shows its room and parking, editable in place. Foreign costs total in USD at
+  turns every link sent off. Each trip card shows its room and parking, editable in place. Foreign costs total in USD at
   ECB rates each trip keeps, so totals work offline. It works offline and on a phone,
   has a server-written, hash-chained change history no client can rewrite, downloads an
   .ics for the family calendar, and is fully drivable over MCP.
@@ -28,7 +27,6 @@ All notable changes to this project are documented here. The format follows
 - The service worker keeps the app shell (network first, the last good copy when
   offline), so the app opens without a network; API, auth and MCP calls are never
   cached.
-
 - The base image moved to its own repository, crunchtools/acquacotta-base, which
   builds and publishes `quay.io/crunchtools/acquacotta-base` from now on. This
   repository no longer builds it (`Containerfile.base` and its
