@@ -1,0 +1,15 @@
+/* Travel chips, shared by the app and the read-only trip page a share link opens. */
+/* A row's Type chip is filled in its type's colour (schema.org's reservation types). */
+.ev { display: inline-block; font-size: 0.75rem; padding: 0.15rem 0.55rem; border-radius: 999px; font-weight: 600;
+    white-space: nowrap; line-height: 1.35; background: var(--c, #6b7280); color: var(--fg, #fff); }
+.ty-flight { --c: #1c55b8; } .ty-train { --c: #0f766e; } .ty-bus { --c: #6d28d9; } .ty-boat { --c: #0369a1; }
+.ty-car { --c: #b45309; } .ty-taxi { --c: #e0b000; --fg: #2b2100; } .ty-lodging { --c: #b3150b; }
+.ty-food { --c: #ea580c; } .ty-activity { --c: #c4dde6; --fg: #0b3c4d; }
+/* Status and payer chips are outlined, so they never read as a type. */
+.ev.st { background: transparent; color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
+/* A step is filled, one colour for every type: green starts a reservation
+   (Depart, Pick Up, Check In), slate ends it (Arrive, Drop Off, Check Out). */
+.ev.st.sp-start { background: #15803d; color: #fff; box-shadow: none; }
+.ev.st.sp-end { background: #475569; color: #fff; box-shadow: none; }
+.st-idea { --c: #f59e0b; } .st-booked { --c: #60a5fa; } .st-paid { --c: #4ade80; }
+.st-cancelled { --c: #f87171; } .st-none { --c: var(--bg-tertiary); }

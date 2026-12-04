@@ -18,9 +18,6 @@ import os
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
 
 import discussions_plugin
 import json_google_drive_storage
@@ -31,14 +28,7 @@ import rt_plugin
 import settings_plugin
 import sheets_storage
 import todos_plugin
-
-# OAuth scopes needed to exchange a refresh token for Drive access.
-SCOPES = [
-    "https://www.googleapis.com/auth/drive.file",
-    "https://www.googleapis.com/auth/userinfo.email",
-    "https://www.googleapis.com/auth/userinfo.profile",
-    "openid",
-]
+import travel_plugin
 
 # Register the plugins the MCP server exposes. Drive-backed storage is the MCP
 # backend (tokens carry a folder_id). Pomodoro is a mandatory plugin (its tools are
@@ -53,6 +43,7 @@ plugin_registry.register("extension", "settings", settings_plugin, settings_plug
 plugin_registry.register("extension", "todos", todos_plugin, todos_plugin.PLUGIN_METADATA)
 plugin_registry.register("extension", "discussions", discussions_plugin, discussions_plugin.PLUGIN_METADATA)
 plugin_registry.register("extension", "rt", rt_plugin, rt_plugin.PLUGIN_METADATA)
+plugin_registry.register("extension", "travel", travel_plugin, travel_plugin.PLUGIN_METADATA)
 plugin_registry.activate_storage("json-google-drive")
 
 mcp = FastMCP(
@@ -63,7 +54,8 @@ mcp = FastMCP(
         "list_todos/create_todo/complete_todo/update_todo to manage tasks, "
         "list_discussions/create_discussion/mark_discussed to manage conversations to have "
         "with people, list_tickets/get_ticket to read the caller's Request Tracker tickets "
-        "(and reply/comment/set status on them), get_pomodoros/get_time_summary to read "
+        "(and reply/comment/set status on them), travel_summary/list_trips/create_trip/"
+        "add_itinerary_item/travel_history to manage trips, get_pomodoros/get_time_summary to read "
         "tracked time, and get_settings/update_settings (plus get_rt_config/set_rt_config) to "
         "change the caller's preferences. All calls act only on the authenticated user's data."
     ),
@@ -72,25 +64,14 @@ mcp = FastMCP(
 
 def _build_drive_service(refresh_token):
     """Exchange a refresh token for a live Google Drive service (nothing persisted)."""
-    client_id = os.environ.get("GOOGLE_CLIENT_ID")
-    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
-    if not client_id or not client_secret:
-        raise ToolError("Server is missing Google OAuth configuration")
-    credentials = Credentials(
-        token=None,
-        refresh_token=refresh_token,
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=client_id,
-        client_secret=client_secret,
-        scopes=SCOPES,
-    )
     try:
-        credentials.refresh(Request())
+        return mcp_tokens.drive_service(refresh_token)
+    except mcp_tokens.TokenError as exc:
+        raise ToolError(str(exc)) from exc
     except Exception as exc:  # surface a clean re-auth hint to the agent
         raise ToolError(
             "Google credentials expired or revoked — re-enable MCP access in Acquacotta to mint a fresh token"
         ) from exc
-    return build("drive", "v3", credentials=credentials)
 
 
 def require_ctx():

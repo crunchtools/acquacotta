@@ -449,6 +449,355 @@
         return { payload: payload };
     }
 
+    /**
+     * Field changes between two versions of a trip, in the shape the server
+     * records (travel_plugin._trip_changes): { path, before, after }, with
+     * itinerary rows addressed as ['items', id] or ['items', id, field].
+     * Bookkeeping fields (created_at, updated_at) are ignored.
+     *
+     * @param {object} before - The trip as it was
+     * @param {object} after - The trip as it is now
+     * @returns {Array<object>} - One entry per changed field, added or removed row
+     */
+    function diffTrip(before, after) {
+        var skip = { created_at: 1, updated_at: 1, items: 1, rates: 1 };  // rates refresh on their own
+        var same = function(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); };
+        var changes = [];
+        var fields = Object.keys(Object.assign({}, before, after)).filter(function(f) { return !skip[f]; }).sort();
+        fields.forEach(function(f) {
+            if (!same(before[f], after[f])) changes.push({ path: [f], before: before[f] ?? null, after: after[f] ?? null });
+        });
+        var oldItems = {};
+        (before.items || []).forEach(function(i) { oldItems[i.id] = i; });
+        var newIds = {};
+        (after.items || []).forEach(function(item) {
+            newIds[item.id] = 1;
+            var old = oldItems[item.id];
+            if (!old) { changes.push({ path: ['items', item.id], before: null, after: item }); return; }
+            Object.keys(item).forEach(function(f) {
+                if (!same(old[f], item[f])) changes.push({ path: ['items', item.id, f], before: old[f] ?? null, after: item[f] });
+            });
+        });
+        (before.items || []).forEach(function(i, pos, all) {
+            if (newIds[i.id]) return;
+            // `next` is the row it stood before, so an undo puts it back in place.
+            var following = all.slice(pos + 1).filter(function(j) { return newIds[j.id]; })[0];
+            changes.push({ path: ['items', i.id], before: i, after: null, next: following ? following.id : null });
+        });
+        var oldOrder = (before.items || []).map(function(i) { return i.id; }).filter(function(id) { return newIds[id]; });
+        var shared = {};
+        oldOrder.forEach(function(id) { shared[id] = 1; });
+        var newOrder = (after.items || []).map(function(i) { return i.id; }).filter(function(id) { return shared[id]; });
+        if (!same(oldOrder, newOrder)) changes.push({ path: ['item_order'], before: oldOrder, after: newOrder });
+        return changes;
+    }
+
+    /**
+     * Insert an itinerary row after the last row dated on or before it, as
+     * travel_plugin.insert_in_date_order does: rows on a day keep plan order.
+     *
+     * @param {Array<object>} items - The trip's rows, changed in place
+     * @param {object} item - The row to insert
+     */
+    function insertInDateOrder(items, item) {
+        var index = items.length;
+        if (item.date) {
+            for (var n = 0; n < items.length; n++) {
+                if ((items[n].date || '') > item.date) { index = n; break; }
+            }
+        }
+        items.splice(index, 0, item);
+    }
+
+    /**
+     * A trip with one history entry's changes undone, as travel_plugin.revert_entry
+     * does for an update. Refuses (error set) when a change no longer matches what
+     * the entry recorded, so a later edit is never silently overwritten.
+     *
+     * @param {object} trip - The trip as it is now (not changed)
+     * @param {object} entry - A history entry of action 'update'
+     * @returns {object} - { trip } or { error }
+     */
+    function revertTrip(trip, entry) {
+        var t = JSON.parse(JSON.stringify(trip));
+        t.items = t.items || [];
+        var same = function(a, b) { return JSON.stringify(a ?? null) === JSON.stringify(b ?? null); };
+        var find = function(id) { return t.items.filter(function(i) { return i.id === id; })[0]; };
+        var stale = [];
+        (entry.changes || []).slice().reverse().forEach(function(c) {
+            var p = c.path, ok = true;
+            if (p[0] === 'item_order') {
+                var rank = {};
+                c.before.forEach(function(id, n) { rank[id] = n; });
+                var now = t.items.map(function(i) { return i.id; }).filter(function(id) { return id in rank; });
+                ok = same(now, c.after);
+                if (ok) t.items.sort(function(a, b) { return (rank[a.id] ?? 1e9) - (rank[b.id] ?? 1e9); });
+            } else if (p[0] !== 'items') {
+                ok = same(t[p[0]], c.after);
+                if (ok) t[p[0]] = c.before;
+            } else if (p.length === 2) {
+                var row = find(p[1]);
+                ok = c.before === null ? !!row && same(row, c.after) : !row;
+                var anchor = c.next ? find(c.next) : null;
+                if (ok && c.before === null) t.items.splice(t.items.indexOf(row), 1);
+                else if (ok && anchor) t.items.splice(t.items.indexOf(anchor), 0, JSON.parse(JSON.stringify(c.before)));
+                else if (ok) insertInDateOrder(t.items, JSON.parse(JSON.stringify(c.before)));
+            } else {
+                var item = find(p[1]);
+                ok = !!item && same(item[p[2]], c.after);
+                if (ok) item[p[2]] = c.before;
+            }
+            if (!ok) stale.push(p.filter(function(_, n) { return n % 2 === 0; }).join('.'));
+        });
+        if (stale.length) return { error: 'Changed again since (' + stale.join(', ') + '). Undo the later change first.' };
+        return { trip: t };
+    }
+
+    // Itinerary vocabulary, as travel_plugin.py has it: schema.org's reservation
+    // types, each booking's steps (its start and end rows), and the row chips.
+    var TRAVEL_TYPES = ['Flight', 'Train', 'Bus', 'Boat', 'Car', 'Taxi', 'Lodging', 'Food', 'Activity'];
+    var TRAVEL_STEPS = {
+        Flight: ['Depart', 'Arrive'], Train: ['Depart', 'Arrive'], Bus: ['Depart', 'Arrive'], Boat: ['Depart', 'Arrive'],
+        Car: ['Pick Up', 'Drop Off'], Taxi: ['Pick Up', 'Drop Off'], Lodging: ['Check In', 'Check Out'], Food: [], Activity: []
+    };
+    var TRAVEL_STATUSES = ['Idea', 'Booked', 'Paid', 'Cancelled'];
+    var RETIRED_STATUSES = { 'To book': 'Idea' };
+    var LEGACY_EVENTS = {
+        'Depart': [null, 'Depart'], 'Arrive': [null, 'Arrive'], 'Check In': ['Lodging', 'Check In'],
+        'Check Out': ['Lodging', 'Check Out'], 'Rent Car': ['Car', 'Pick Up'], 'Return Car': ['Car', 'Drop Off'],
+        'Activity': ['Activity', '']
+    };
+    var MODE_WORDS = [['flight', 'Flight'], ['train', 'Train'], ['bus', 'Bus'], ['ferry', 'Boat'], ['boat', 'Boat']];
+
+    /**
+     * An itinerary row in the current shape, as travel_plugin.clean_item leaves
+     * it: a row from the first spreadsheet (an Event, no type) gets its type, step
+     * and status, and missing fields their defaults. Not changed in place.
+     *
+     * @param {object} item
+     * @returns {object}
+     */
+    function normalizeTravelItem(item) {
+        var row = Object.assign({}, item);
+        if (!row.type && row.event && LEGACY_EVENTS[row.event]) {
+            var text = ((row.reservation || '') + ' ' + (row.description || '')).toLowerCase();
+            var mapped = LEGACY_EVENTS[row.event];
+            row.type = mapped[0] || (MODE_WORDS.filter(function(m) { return text.indexOf(m[0]) >= 0; })[0] || [0, 'Flight'])[1];
+            row.step = mapped[1];
+            row.status = row.status || (text.indexOf('tbd') >= 0 ? 'Idea' : 'Booked');
+        }
+        ['event', 'confirmation', 'paid_by', 'who', 'tags'].forEach(function(f) { delete row[f]; });
+        if (TRAVEL_TYPES.indexOf(row.type) < 0) row.type = 'Activity';
+        var steps = TRAVEL_STEPS[row.type];
+        if (steps.indexOf(row.step) < 0) row.step = steps[0] || '';
+        row.status = RETIRED_STATUSES[row.status] || row.status;
+        if (TRAVEL_STATUSES.indexOf(row.status) < 0) row.status = 'Idea';
+        row.currency = /^[A-Z]{3}$/.test(row.currency || '') ? row.currency : 'USD';
+        ['country', 'city', 'reservation', 'description', 'notes', 'map', 'time'].forEach(function(f) {
+            if (typeof row[f] !== 'string') row[f] = '';
+        });
+        if (row.cost === undefined) row.cost = null;
+        if (row.date === undefined) row.date = null;
+        return row;
+    }
+
+    /**
+     * Text with links: [label](https://...) shows the label, a bare http(s) URL
+     * shows itself. Everything else is escaped; only http(s) is ever linked.
+     *
+     * @param {string} text
+     * @returns {string} - HTML
+     */
+    function linkifyText(text) {
+        var esc = function(v) {
+            return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        };
+        var link = function(url, label) {
+            return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">' + esc(label) + '</a>';
+        };
+        var out = '', re = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+[^\s<.,;:!?)\]])/g, last = 0, m;
+        text = text || '';
+        while ((m = re.exec(text))) {
+            out += esc(text.slice(last, m.index)) + (m[1] ? link(m[2], m[1]) : link(m[3], m[3]));
+            last = re.lastIndex;
+        }
+        return out + esc(text.slice(last));
+    }
+
+    /**
+     * A text field as its text and its link, for editing them in two boxes:
+     * "[GVA](https://...)" is ['GVA', 'https://...'], a bare URL ['', url], and
+     * text with a link inside keeps its other words around the label.
+     *
+     * @param {string} value
+     * @returns {Array<string>} - [text, url]
+     */
+    function splitTravelLink(value) {
+        var v = value || '';
+        var md = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/.exec(v);
+        if (md) return [v.replace(md[0], md[1]), md[2]];
+        var bare = /https?:\/\/[^\s<]+[^\s<.,;:!?)\]]/.exec(v);
+        if (bare) return [v.replace(bare[0], '').replace(/\s{2,}/g, ' ').trim(), bare[0]];
+        return [v, ''];
+    }
+
+    /**
+     * The text and link from the two boxes as one stored value: the whole text
+     * links to the URL ("[text](url)"), a URL alone stands as itself. A link typed
+     * without a scheme gets https://; anything else that isn't http(s) is dropped.
+     *
+     * @returns {string}
+     */
+    function joinTravelLink(text, url) {
+        var t = (text || '').trim(), u = (url || '').trim();
+        if (u && !/^https?:\/\//i.test(u)) u = /^[a-z][a-z0-9+.\-]*:/i.test(u) ? '' : 'https://' + u;
+        if (!u) return t;
+        return t ? '[' + t.replace(/[\[\]]/g, '') + '](' + u + ')' : u;
+    }
+
+    /**
+     * Per-currency totals as one amount in `home`, through EUR-based rates (the
+     * ECB's: units of each currency per euro). Null when a currency has no rate.
+     *
+     * @param {object} totals - { USD: 1470, EUR: 580 }
+     * @param {object|null} rates - { EUR: 1, USD: 1.08, ... }
+     * @param {string} home
+     * @returns {number|null}
+     */
+    function convertTotals(totals, rates, home) {
+        if (!rates || !rates[home]) return null;
+        var sum = 0;
+        for (var code in totals) {
+            if (!rates[code]) return null;
+            sum += totals[code] / rates[code] * rates[home];
+        }
+        return Math.round(sum * 100) / 100;
+    }
+
+    /**
+     * A cost typed as free text: "580", "€580", "1,470.00", "580 EUR", "12,50 €".
+     * A symbol or ISO code sets the currency, else it stays `currency`.
+     *
+     * @param {string} text
+     * @param {string} currency - The row's currency now
+     * @returns {object|null} - { cost, currency } (cost null when blank), or null if unreadable
+     */
+    function parseTravelCost(text, currency) {
+        var t = (text || '').trim();
+        if (!t) return { cost: null, currency: currency };
+        var symbols = { '€': 'EUR', '£': 'GBP', '$': 'USD', '¥': 'JPY' };
+        var code = /\b([A-Za-z]{3})\b/.exec(t);
+        var symbol = /[€£$¥]/.exec(t);
+        var digits = t.replace(/[^0-9.,\-]/g, '');
+        // "12,50" is a decimal comma; "1,470" and "1,470.00" are thousands.
+        digits = /^-?\d+,\d{1,2}$/.test(digits) ? digits.replace(',', '.') : digits.replace(/,/g, '');
+        var n = Number(digits);
+        if (!digits || isNaN(n)) return null;
+        return { cost: Math.round(n * 100) / 100, currency: code ? code[1].toUpperCase() : symbol ? symbols[symbol[0]] : currency };
+    }
+
+    /**
+     * A date typed as "1/25", "01/25/2027" or "2027-01-25". Without a year it is
+     * the one that puts it nearest `near` (YYYY-MM-DD), so a January date on a
+     * December trip lands in the new year.
+     *
+     * @returns {string|null|undefined} - YYYY-MM-DD, null when blank, undefined if unreadable
+     */
+    function parseTravelDate(text, near) {
+        var t = (text || '').trim();
+        if (!t) return null;
+        // A date that round-trips is real: Feb 30 or month 13 is not.
+        var real = function(iso) {
+            var d = new Date(iso + 'T00:00:00Z');
+            return !isNaN(d) && d.toISOString().slice(0, 10) === iso ? iso : undefined;
+        };
+        if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return real(t);
+        var m = /^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2}|\d{4}))?$/.exec(t);
+        if (!m) return undefined;
+        var pad = function(v) { return String(v).padStart(2, '0'); };
+        var base = near ? Number(near.slice(0, 4)) : new Date().getFullYear();
+        var year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : base;
+        var make = function(y) { return y + '-' + pad(m[1]) + '-' + pad(m[2]); };
+        if (!m[3] && near) {
+            var dist = function(d) { return Math.abs(new Date(d) - new Date(near)); };
+            [base - 1, base + 1].forEach(function(y) { if (dist(make(y)) < dist(make(year))) year = y; });
+        }
+        return real(make(year));
+    }
+
+    /**
+     * A time typed as "15:30", "3:30p", "3pm" or "0930": "HH:MM", '' when blank,
+     * undefined if unreadable.
+     */
+    function parseTravelTime(text) {
+        var t = (text || '').trim().toLowerCase().replace(/\s+/g, '');
+        if (!t) return '';
+        var m = /^(\d{1,2}):?(\d{2})?(a|p|am|pm)?$/.exec(t);
+        if (!m) return undefined;
+        var h = Number(m[1]), min = Number(m[2] || 0);
+        if (m[3]) {
+            if (h < 1 || h > 12) return undefined;
+            h = h % 12 + (m[3][0] === 'p' ? 12 : 0);
+        }
+        if (h > 23 || min > 59) return undefined;
+        return String(h).padStart(2, '0') + ':' + String(min).padStart(2, '0');
+    }
+
+    /**
+     * A trip's dates as one short label. A shared year (and month) is written once,
+     * so "Apr 22 – 25" ends with the year once; a trip over New Year names both
+     * years. "" with no start date.
+     *
+     * @param {string|null} start - YYYY-MM-DD
+     * @param {string|null} end - YYYY-MM-DD (optional)
+     * @returns {string}
+     */
+    function formatTripDates(start, end) {
+        if (!start) return '';
+        var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        var parse = function(d) { var p = d.split('-').map(Number); return { y: p[0], m: months[p[1] - 1], d: p[2] }; };
+        var a = parse(start);
+        if (!end || end === start) return a.m + ' ' + a.d + ', ' + a.y;
+        var b = parse(end);
+        if (a.y !== b.y) return a.m + ' ' + a.d + ', ' + a.y + ' – ' + b.m + ' ' + b.d + ', ' + b.y;
+        if (a.m !== b.m) return a.m + ' ' + a.d + ' – ' + b.m + ' ' + b.d + ', ' + b.y;
+        return a.m + ' ' + a.d + ' – ' + b.d + ', ' + b.y;
+    }
+
+    /**
+     * How far off a trip is: "in 12 days", "tomorrow", "today", "traveling"
+     * while it runs, "" once it is over or with no start date.
+     *
+     * @param {object} trip - { start_date, end_date }
+     * @param {string} today - YYYY-MM-DD
+     * @returns {string}
+     */
+    function tripCountdown(trip, today) {
+        if (!trip.start_date) return '';
+        var days = Math.round((new Date(trip.start_date) - new Date(today)) / 86400000);
+        if (days > 1) return 'in ' + days + ' days';
+        if (days === 1) return 'tomorrow';
+        if (days === 0) return 'today';
+        return (trip.end_date || trip.start_date) >= today ? 'traveling' : '';
+    }
+
+    /**
+     * A trip's itinerary costs summed per currency, rounded to cents. Cancelled
+     * rows don't count.
+     *
+     * @param {object} trip
+     * @returns {object} - { USD: 1470, EUR: 580 }; {} with no costs
+     */
+    function tripTotals(trip) {
+        var totals = {};
+        (trip.items || []).forEach(function(i) {
+            if (i.cost === null || i.cost === undefined || i.cost === '' || i.status === 'Cancelled') return;
+            var c = i.currency || 'USD';
+            totals[c] = Math.round(((totals[c] || 0) + Number(i.cost)) * 100) / 100;
+        });
+        return totals;
+    }
+
     // Export functions
     var utils = {
         detectDateChange: detectDateChange,
@@ -475,7 +824,24 @@
         subTabOf: subTabOf,
         rtStatusIsClosed: rtStatusIsClosed,
         socialPostsCacheUsable: socialPostsCacheUsable,
-        buildRTConfigPayload: buildRTConfigPayload
+        buildRTConfigPayload: buildRTConfigPayload,
+        diffTrip: diffTrip,
+        insertInDateOrder: insertInDateOrder,
+        revertTrip: revertTrip,
+        formatTripDates: formatTripDates,
+        tripCountdown: tripCountdown,
+        tripTotals: tripTotals,
+        parseTravelCost: parseTravelCost,
+        convertTotals: convertTotals,
+        splitTravelLink: splitTravelLink,
+        joinTravelLink: joinTravelLink,
+        parseTravelDate: parseTravelDate,
+        parseTravelTime: parseTravelTime,
+        normalizeTravelItem: normalizeTravelItem,
+        linkifyText: linkifyText,
+        TRAVEL_TYPES: TRAVEL_TYPES,
+        TRAVEL_STEPS: TRAVEL_STEPS,
+        TRAVEL_STATUSES: TRAVEL_STATUSES
     };
 
     // Browser global

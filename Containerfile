@@ -36,6 +36,7 @@ COPY json_google_drive_storage.py .
 COPY json_pcloud_storage.py .
 COPY todos_plugin.py .
 COPY discussions_plugin.py .
+COPY travel_plugin.py .
 COPY plugin_common.py .
 COPY deep_links.py .
 COPY rt_plugin.py .
@@ -55,7 +56,7 @@ COPY static/ static/
 # module was added but not COPYed above — which ships a container that crashes on
 # boot with ModuleNotFoundError). app.py needs runtime env to import, so import the
 # plugin/storage modules it pulls in instead.
-RUN python3 -c "import plugin_registry, storage_api, sheets_storage, json_storage_core, json_google_drive_storage, json_pcloud_storage, todos_plugin, discussions_plugin, plugin_common, deep_links, rt_plugin, social_plugin, settings_plugin, timer_sync_plugin, assistant_plugin, checklists_plugin, pomodoro_tools, mcp_server, mcp_tokens"
+RUN python3 -c "import plugin_registry, storage_api, sheets_storage, json_storage_core, json_google_drive_storage, json_pcloud_storage, todos_plugin, discussions_plugin, travel_plugin, plugin_common, deep_links, rt_plugin, social_plugin, settings_plugin, timer_sync_plugin, assistant_plugin, checklists_plugin, pomodoro_tools, mcp_server, mcp_tokens"
 
 # Apache reverse proxy (the app on /, the MCP server on /mcp; TLS ends at the
 # external reverse proxy), and the systemd units for gunicorn and the FastMCP

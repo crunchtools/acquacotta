@@ -6,9 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Travel plugin (#291, spec 017): a Travel tab that replaces the trip spreadsheet and the
+  To-do Travel list. Trips carry dates, hotel and room, airport parking, flight and rental
+  car, plus an itinerary typed after schema.org's reservations (Flight, Train, Bus, Boat,
+  Car, Taxi, Lodging, Food, Activity, each with its steps), with status and per-currency
+  costs, edited in place and reordered by dragging. There are no dialogs: + Trip opens a
+  new trip with its name ready to type, and the name, dates, destination, status and
+  family-calendar toggle all edit in the trip's header. Share makes a read-only link to
+  one trip that stays live as it changes and still opens offline once seen; Stop sharing
+  turns every link sent off. Each trip card shows its room and parking, editable in place. Foreign costs total in USD at
+  ECB rates each trip keeps, so totals work offline. It works offline and on a phone,
+  has a server-written, hash-chained change history no client can rewrite, downloads an
+  .ics for the family calendar, and is fully drivable over MCP.
+
 ### Changed
 
 - ci.yml's `gate` job gains `id-token: write`, so sdlc's scott-rules check can ask the Ashigaru Desk whether Scott approved a fenced rule change (a2271).
+- The service worker keeps the app shell (network first, the last good copy when
+  offline), so the app opens without a network; API, auth and MCP calls are never
+  cached.
 - The base image moved to its own repository, crunchtools/acquacotta-base, which
   builds and publishes `quay.io/crunchtools/acquacotta-base` from now on. This
   repository no longer builds it (`Containerfile.base` and its

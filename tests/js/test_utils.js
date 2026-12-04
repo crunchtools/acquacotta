@@ -555,6 +555,217 @@ describe('buildRTConfigPayload', function() {
     });
 });
 
+describe('diffTrip', function() {
+    var item = { id: 'i1', date: '2027-04-22', event: 'Arrive', city: 'Cleveland' };
+    var trip = { id: 't1', name: 'Fool\'s Ride', room: '', items: [item], updated_at: 'a' };
+
+    it('should report a changed trip field and ignore updated_at', function() {
+        var after = Object.assign({}, trip, { room: '707', updated_at: 'b' });
+        expect(utils.diffTrip(trip, after)).toEqual([{ path: ['room'], before: '', after: '707' }]);
+    });
+
+    it('should report one change for an edited itinerary field', function() {
+        var after = Object.assign({}, trip, { items: [Object.assign({}, item, { city: 'Akron' })] });
+        expect(utils.diffTrip(trip, after)).toEqual([{ path: ['items', 'i1', 'city'], before: 'Cleveland', after: 'Akron' }]);
+    });
+
+    it('should report added and removed rows whole', function() {
+        var added = { id: 'i2', event: 'Depart' };
+        var changes = utils.diffTrip(trip, Object.assign({}, trip, { items: [added] }));
+        expect(changes).toEqual([
+            { path: ['items', 'i2'], before: null, after: added },
+            { path: ['items', 'i1'], before: item, after: null, next: null }
+        ]);
+    });
+
+    it('should find nothing when nothing changed', function() {
+        expect(utils.diffTrip(trip, JSON.parse(JSON.stringify(trip)))).toEqual([]);
+    });
+});
+
+describe('travel undo and order', function() {
+    var day = function() {
+        return [
+            { id: 'a', date: '2027-01-27', event: 'Check Out' },
+            { id: 'b', date: '2027-01-27', event: 'Depart' },
+            { id: 'c', date: '2027-01-28', event: 'Activity' }
+        ];
+    };
+
+    it('should insert a row after its day and before later days', function() {
+        var items = day();
+        utils.insertInDateOrder(items, { id: 'x', date: '2027-01-27' });
+        expect(items.map(function(i) { return i.id; })).toEqual(['a', 'b', 'x', 'c']);
+        utils.insertInDateOrder(items, { id: 'y', date: null });
+        expect(items[items.length - 1].id).toBe('y');
+    });
+
+    it('should record a reorder and undo it', function() {
+        var before = { id: 't', items: day() };
+        var after = { id: 't', items: [before.items[1], before.items[0], before.items[2]] };
+        var changes = utils.diffTrip(before, after);
+        expect(changes).toEqual([{ path: ['item_order'], before: ['a', 'b', 'c'], after: ['b', 'a', 'c'] }]);
+        expect(utils.revertTrip(after, { changes: changes }).trip.items.map(function(i) { return i.id; })).toEqual(['a', 'b', 'c']);
+    });
+
+    it('should undo field, added and removed rows together', function() {
+        var before = { id: 't', room: '', items: day() };
+        var after = JSON.parse(JSON.stringify(before));
+        after.room = '707';
+        after.items[0].event = 'Activity';
+        after.items.splice(1, 1);
+        after.items.push({ id: 'n', date: '2027-01-29', event: 'Depart' });
+        var undone = utils.revertTrip(after, { changes: utils.diffTrip(before, after) }).trip;
+        expect(undone).toEqual(before);
+    });
+
+    it('should refuse an undo when the field changed again', function() {
+        var before = { id: 't', room: '' };
+        var changes = utils.diffTrip(before, { id: 't', room: '707' });
+        expect(utils.revertTrip({ id: 't', room: '708' }, { changes: changes }).error).toContain('room');
+    });
+});
+
+describe('normalizeTravelItem', function() {
+    var tss = function(r) { return [r.type, r.step, r.status].join('/'); };
+
+    it('should turn the old Event column into a type and step', function() {
+        var n = utils.normalizeTravelItem;
+        expect(tss(n({ event: 'Depart', reservation: 'Train/flight: TBD' }))).toBe('Flight/Depart/Idea');
+        expect(n({ type: 'Food', status: 'To book' }).status).toBe('Idea');
+        expect(n({ event: 'Arrive', description: 'Train to Brussels' }).type).toBe('Train');
+        expect(tss(n({ event: 'Check Out' }))).toBe('Lodging/Check Out/Booked');
+        expect(n({ event: 'Return Car' }).step).toBe('Drop Off');
+        expect('event' in n({ event: 'Activity' })).toBe(false);
+    });
+
+    it('should fill defaults and keep steps valid for the type', function() {
+        var row = utils.normalizeTravelItem({ type: 'Lodging' });
+        expect([row.step, row.status, row.currency, row.cost]).toEqual(['Check In', 'Idea', 'USD', null]);
+        expect(utils.normalizeTravelItem({ type: 'Food', step: 'Depart' }).step).toBe('');
+    });
+});
+
+describe('linkifyText', function() {
+    it('should link bare URLs and [label](url), escaping the rest', function() {
+        var html = utils.linkifyText('See [CentOS](https://connect.centos.org/) or https://fosdem.org. <b>');
+        expect(html).toContain('href="https://connect.centos.org/"');
+        expect(html).toContain('>CentOS</a>');
+        expect(html).toContain('href="https://fosdem.org"');
+        expect(html).toContain('&lt;b&gt;');
+    });
+
+    it('should never link anything but http(s)', function() {
+        expect(utils.linkifyText('[x](javascript:alert(1))').indexOf('<a')).toBe(-1);
+    });
+});
+
+describe('parseTravelDate impossible dates', function() {
+    it('should refuse a date that does not exist', function() {
+        expect(utils.parseTravelDate('2027-02-30')).toBe(undefined);
+        expect(utils.parseTravelDate('13/01/2027')).toBe(undefined);
+        expect(utils.parseTravelDate('2/30', '2027-01-01')).toBe(undefined);
+        expect(utils.parseTravelDate('2/28', '2027-01-01')).toBe('2027-02-28');
+        expect(utils.parseTravelDate('2028-02-29')).toBe('2028-02-29');
+    });
+});
+
+describe('revertTrip row position', function() {
+    it('should put a removed row back where it stood', function() {
+        var a = { id: 'a', date: '2027-04-22' }, b = { id: 'b', date: '2027-04-22' }, c = { id: 'c', date: '2027-04-22' };
+        var before = { id: 't', name: 'T', items: [a, b, c] }, after = { id: 't', name: 'T', items: [a, c] };
+        var undone = utils.revertTrip(after, { changes: utils.diffTrip(before, after) });
+        expect(undone.trip.items.map(function(i) { return i.id; }).join('')).toBe('abc');
+    });
+});
+
+describe('tripCountdown', function() {
+    it('should count down, then say traveling, then nothing', function() {
+        var trip = { start_date: '2026-12-06', end_date: '2026-12-14' };
+        expect(utils.tripCountdown(trip, '2026-12-01')).toBe('in 5 days');
+        expect(utils.tripCountdown(trip, '2026-12-05')).toBe('tomorrow');
+        expect(utils.tripCountdown(trip, '2026-12-06')).toBe('today');
+        expect(utils.tripCountdown(trip, '2026-12-10')).toBe('traveling');
+        expect(utils.tripCountdown(trip, '2026-12-15')).toBe('');
+        expect(utils.tripCountdown({ start_date: null }, '2026-12-01')).toBe('');
+    });
+});
+
+describe('formatTripDates', function() {
+    it('should collapse the month and year when they are shared', function() {
+        expect(utils.formatTripDates('2027-04-22', '2027-04-25')).toBe('Apr 22 – 25, 2027');
+        expect(utils.formatTripDates('2027-04-30', '2027-05-02')).toBe('Apr 30 – May 2, 2027');
+        expect(utils.formatTripDates('2026-12-30', '2027-01-02')).toBe('Dec 30, 2026 – Jan 2, 2027');
+    });
+
+    it('should show a single day, or nothing without a start', function() {
+        expect(utils.formatTripDates('2027-04-22', null)).toBe('Apr 22, 2027');
+        expect(utils.formatTripDates('2027-04-22', '2027-04-22')).toBe('Apr 22, 2027');
+        expect(utils.formatTripDates(null, '2027-04-22')).toBe('');
+    });
+});
+
+describe('splitTravelLink and joinTravelLink', function() {
+    it('should split a field into its text and link, and join them back', function() {
+        expect(utils.splitTravelLink('[GVA](https://maps.example/gva)')).toEqual(['GVA', 'https://maps.example/gva']);
+        expect(utils.splitTravelLink('https://connect.centos.org/')).toEqual(['', 'https://connect.centos.org/']);
+        expect(utils.splitTravelLink('Hotel: TBD')).toEqual(['Hotel: TBD', '']);
+        expect(utils.joinTravelLink('GVA', 'https://maps.example/gva')).toBe('[GVA](https://maps.example/gva)');
+        expect(utils.joinTravelLink('', 'https://fosdem.org')).toBe('https://fosdem.org');
+        expect(utils.joinTravelLink('UA 956', 'united.com')).toBe('[UA 956](https://united.com)');
+        expect(utils.joinTravelLink('x', 'javascript:alert(1)')).toBe('x');
+    });
+});
+
+describe('convertTotals', function() {
+    it('should total every currency in the home one through euro rates', function() {
+        var rates = { EUR: 1, USD: 1.1, CHF: 0.95 };
+        expect(utils.convertTotals({ USD: 1470, EUR: 580 }, rates, 'USD')).toBe(2108);
+        expect(utils.convertTotals({ CHF: 95 }, rates, 'USD')).toBe(110);
+        expect(utils.convertTotals({ GBP: 10 }, rates, 'USD')).toBe(null);
+        expect(utils.convertTotals({ USD: 1 }, null, 'USD')).toBe(null);
+    });
+});
+
+describe('parseTravelCost', function() {
+    it('should read amounts with symbols, codes and either separator', function() {
+        expect(utils.parseTravelCost('580', 'USD')).toEqual({ cost: 580, currency: 'USD' });
+        expect(utils.parseTravelCost('€580', 'USD')).toEqual({ cost: 580, currency: 'EUR' });
+        expect(utils.parseTravelCost('1,470.00', 'USD')).toEqual({ cost: 1470, currency: 'USD' });
+        expect(utils.parseTravelCost('12,50 chf', 'USD')).toEqual({ cost: 12.5, currency: 'CHF' });
+        expect(utils.parseTravelCost('', 'EUR')).toEqual({ cost: null, currency: 'EUR' });
+        expect(utils.parseTravelCost('lots', 'USD')).toBe(null);
+    });
+});
+
+describe('parseTravelDate and parseTravelTime', function() {
+    it('should read short dates in the year nearest the trip', function() {
+        expect(utils.parseTravelDate('1/25', '2027-01-24')).toBe('2027-01-25');
+        expect(utils.parseTravelDate('1/2', '2026-12-30')).toBe('2027-01-02');
+        expect(utils.parseTravelDate('01/25/2028', '2027-01-24')).toBe('2028-01-25');
+        expect(utils.parseTravelDate('', '2027-01-24')).toBe(null);
+        expect(utils.parseTravelDate('2/30', '2027-01-24')).toBe(undefined);
+    });
+
+    it('should read times in 24-hour or am/pm form', function() {
+        expect(utils.parseTravelTime('15:30')).toBe('15:30');
+        expect(utils.parseTravelTime('3:30p')).toBe('15:30');
+        expect(utils.parseTravelTime('12am')).toBe('00:00');
+        expect(utils.parseTravelTime('0930')).toBe('09:30');
+        expect(utils.parseTravelTime('')).toBe('');
+        expect(utils.parseTravelTime('25:00')).toBe(undefined);
+    });
+});
+
+describe('tripTotals', function() {
+    it('should sum costs per currency to the cent, skipping blanks and cancelled rows', function() {
+        var items = [{ cost: 100.1 }, { cost: null }, { cost: 20.2, currency: 'USD' }, { cost: 80, currency: 'EUR' },
+            { cost: 999, status: 'Cancelled' }];
+        expect(utils.tripTotals({ items: items })).toEqual({ USD: 120.3, EUR: 80 });
+        expect(utils.tripTotals({})).toEqual({});
+    });
+});
+
 // Test runner: executes every registered suite and renders pass/fail output.
 
 function runAllTests() {

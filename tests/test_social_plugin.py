@@ -855,6 +855,8 @@ class TestPWAAssets:
         assert manifest["share_target"] == {
             "action": "/share",
             "method": "GET",
+            # Chrome warns in the console without it, though a GET ignores it
+            "enctype": "application/x-www-form-urlencoded",
             "params": {"title": "title", "text": "text", "url": "url"},
         }
         sizes = {i["sizes"] for i in manifest["icons"]}
@@ -862,13 +864,16 @@ class TestPWAAssets:
         for icon in manifest["icons"]:
             assert client.get(icon["src"]).status_code == 200
 
-    def test_service_worker_root_scope_never_cached(self, client):
+    def test_service_worker_root_scope_never_cached_keeps_shell_not_api(self, client):
         resp = client.get("/sw.js")
         assert resp.status_code == 200
         assert resp.mimetype == "text/javascript"
         assert resp.headers["Service-Worker-Allowed"] == "/"
         assert "no-store" in resp.headers["Cache-Control"]
-        assert b"caches.open" not in resp.data and b"cache.put" not in resp.data
+        # Network first, so a deploy is live on the next load; API, auth and MCP
+        # calls are never kept.
+        assert b"networkFirst" in resp.data
+        assert b"(api|auth|mcp|" in resp.data
 
     def test_index_links_manifest(self, client):
         page = client.get("/").data

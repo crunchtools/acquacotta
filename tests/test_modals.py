@@ -19,7 +19,13 @@ OVERLAY_ID = re.compile(
 )
 
 # Record modals: viewing or editing one item. These must be the full-size default.
-RECORD_MODALS = {"edit-modal", "add-modal", "todo-edit-modal", "discussion-edit-modal", "rt-detail-modal"}
+RECORD_MODALS = {
+    "edit-modal",
+    "add-modal",
+    "todo-edit-modal",
+    "discussion-edit-modal",
+    "rt-detail-modal",
+}
 
 
 MODALS = {
