@@ -705,6 +705,48 @@ describe('formatTripDates', function() {
     });
 });
 
+describe('splitTravelLink and joinTravelLink', function() {
+    it('should split a field into its text and link, and join them back', function() {
+        expect(utils.splitTravelLink('[GVA](https://maps.example/gva)')).toEqual(['GVA', 'https://maps.example/gva']);
+        expect(utils.splitTravelLink('https://connect.centos.org/')).toEqual(['', 'https://connect.centos.org/']);
+        expect(utils.splitTravelLink('Hotel: TBD')).toEqual(['Hotel: TBD', '']);
+        expect(utils.joinTravelLink('GVA', 'https://maps.example/gva')).toBe('[GVA](https://maps.example/gva)');
+        expect(utils.joinTravelLink('', 'https://fosdem.org')).toBe('https://fosdem.org');
+        expect(utils.joinTravelLink('UA 956', 'united.com')).toBe('[UA 956](https://united.com)');
+        expect(utils.joinTravelLink('x', 'javascript:alert(1)')).toBe('x');
+    });
+});
+
+describe('parseTravelCost', function() {
+    it('should read amounts with symbols, codes and either separator', function() {
+        expect(utils.parseTravelCost('580', 'USD')).toEqual({ cost: 580, currency: 'USD' });
+        expect(utils.parseTravelCost('€580', 'USD')).toEqual({ cost: 580, currency: 'EUR' });
+        expect(utils.parseTravelCost('1,470.00', 'USD')).toEqual({ cost: 1470, currency: 'USD' });
+        expect(utils.parseTravelCost('12,50 chf', 'USD')).toEqual({ cost: 12.5, currency: 'CHF' });
+        expect(utils.parseTravelCost('', 'EUR')).toEqual({ cost: null, currency: 'EUR' });
+        expect(utils.parseTravelCost('lots', 'USD')).toBe(null);
+    });
+});
+
+describe('parseTravelDate and parseTravelTime', function() {
+    it('should read short dates in the year nearest the trip', function() {
+        expect(utils.parseTravelDate('1/25', '2027-01-24')).toBe('2027-01-25');
+        expect(utils.parseTravelDate('1/2', '2026-12-30')).toBe('2027-01-02');
+        expect(utils.parseTravelDate('01/25/2028', '2027-01-24')).toBe('2028-01-25');
+        expect(utils.parseTravelDate('', '2027-01-24')).toBe(null);
+        expect(utils.parseTravelDate('2/30', '2027-01-24')).toBe(undefined);
+    });
+
+    it('should read times in 24-hour or am/pm form', function() {
+        expect(utils.parseTravelTime('15:30')).toBe('15:30');
+        expect(utils.parseTravelTime('3:30p')).toBe('15:30');
+        expect(utils.parseTravelTime('12am')).toBe('00:00');
+        expect(utils.parseTravelTime('0930')).toBe('09:30');
+        expect(utils.parseTravelTime('')).toBe('');
+        expect(utils.parseTravelTime('25:00')).toBe(undefined);
+    });
+});
+
 describe('tripTotals', function() {
     it('should sum costs per currency to the cent, skipping blanks and cancelled rows', function() {
         var items = [{ cost: 100.1 }, { cost: null }, { cost: 20.2, currency: 'USD' }, { cost: 80, currency: 'EUR' },

@@ -620,6 +620,102 @@
     }
 
     /**
+     * A text field as its text and its link, for editing them in two boxes:
+     * "[GVA](https://...)" is ['GVA', 'https://...'], a bare URL ['', url], and
+     * text with a link inside keeps its other words around the label.
+     *
+     * @param {string} value
+     * @returns {Array<string>} - [text, url]
+     */
+    function splitTravelLink(value) {
+        var v = value || '';
+        var md = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/.exec(v);
+        if (md) return [v.replace(md[0], md[1]), md[2]];
+        var bare = /https?:\/\/[^\s<]+[^\s<.,;:!?)\]]/.exec(v);
+        if (bare) return [v.replace(bare[0], '').replace(/\s{2,}/g, ' ').trim(), bare[0]];
+        return [v, ''];
+    }
+
+    /**
+     * The text and link from the two boxes as one stored value: the whole text
+     * links to the URL ("[text](url)"), a URL alone stands as itself. A link typed
+     * without a scheme gets https://; anything else that isn't http(s) is dropped.
+     *
+     * @returns {string}
+     */
+    function joinTravelLink(text, url) {
+        var t = (text || '').trim(), u = (url || '').trim();
+        if (u && !/^https?:\/\//i.test(u)) u = /^[a-z][a-z0-9+.\-]*:/i.test(u) ? '' : 'https://' + u;
+        if (!u) return t;
+        return t ? '[' + t.replace(/[\[\]]/g, '') + '](' + u + ')' : u;
+    }
+
+    /**
+     * A cost typed as free text: "580", "€580", "1,470.00", "580 EUR", "12,50 €".
+     * A symbol or ISO code sets the currency, else it stays `currency`.
+     *
+     * @param {string} text
+     * @param {string} currency - The row's currency now
+     * @returns {object|null} - { cost, currency } (cost null when blank), or null if unreadable
+     */
+    function parseTravelCost(text, currency) {
+        var t = (text || '').trim();
+        if (!t) return { cost: null, currency: currency };
+        var symbols = { '€': 'EUR', '£': 'GBP', '$': 'USD', '¥': 'JPY' };
+        var code = /\b([A-Za-z]{3})\b/.exec(t);
+        var symbol = /[€£$¥]/.exec(t);
+        var digits = t.replace(/[^0-9.,\-]/g, '');
+        // "12,50" is a decimal comma; "1,470" and "1,470.00" are thousands.
+        digits = /^-?\d+,\d{1,2}$/.test(digits) ? digits.replace(',', '.') : digits.replace(/,/g, '');
+        var n = Number(digits);
+        if (!digits || isNaN(n)) return null;
+        return { cost: Math.round(n * 100) / 100, currency: code ? code[1].toUpperCase() : symbol ? symbols[symbol[0]] : currency };
+    }
+
+    /**
+     * A date typed as "1/25", "01/25/2027" or "2027-01-25". Without a year it is
+     * the one that puts it nearest `near` (YYYY-MM-DD), so a January date on a
+     * December trip lands in the new year.
+     *
+     * @returns {string|null|undefined} - YYYY-MM-DD, null when blank, undefined if unreadable
+     */
+    function parseTravelDate(text, near) {
+        var t = (text || '').trim();
+        if (!t) return null;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+        var m = /^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2}|\d{4}))?$/.exec(t);
+        if (!m) return undefined;
+        var pad = function(v) { return String(v).padStart(2, '0'); };
+        var base = near ? Number(near.slice(0, 4)) : new Date().getFullYear();
+        var year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : base;
+        var make = function(y) { return y + '-' + pad(m[1]) + '-' + pad(m[2]); };
+        if (!m[3] && near) {
+            var dist = function(d) { return Math.abs(new Date(d) - new Date(near)); };
+            [base - 1, base + 1].forEach(function(y) { if (dist(make(y)) < dist(make(year))) year = y; });
+        }
+        var d = new Date(make(year) + 'T00:00:00Z');
+        return isNaN(d) || d.getUTCDate() !== Number(m[2]) ? undefined : make(year);
+    }
+
+    /**
+     * A time typed as "15:30", "3:30p", "3pm" or "0930": "HH:MM", '' when blank,
+     * undefined if unreadable.
+     */
+    function parseTravelTime(text) {
+        var t = (text || '').trim().toLowerCase().replace(/\s+/g, '');
+        if (!t) return '';
+        var m = /^(\d{1,2}):?(\d{2})?(a|p|am|pm)?$/.exec(t);
+        if (!m) return undefined;
+        var h = Number(m[1]), min = Number(m[2] || 0);
+        if (m[3]) {
+            if (h < 1 || h > 12) return undefined;
+            h = h % 12 + (m[3][0] === 'p' ? 12 : 0);
+        }
+        if (h > 23 || min > 59) return undefined;
+        return String(h).padStart(2, '0') + ':' + String(min).padStart(2, '0');
+    }
+
+    /**
      * Rows copied out of a spreadsheet (tab-separated, as Google Sheets copies
      * them) as itinerary rows. A header row is recognised by its column names
      * (Country, City, Date, Event, Map, Reservation, Cost, Description, Notes) and
@@ -733,6 +829,11 @@
         parseItineraryPaste: parseItineraryPaste,
         formatTripDates: formatTripDates,
         tripTotals: tripTotals,
+        parseTravelCost: parseTravelCost,
+        splitTravelLink: splitTravelLink,
+        joinTravelLink: joinTravelLink,
+        parseTravelDate: parseTravelDate,
+        parseTravelTime: parseTravelTime,
         normalizeTravelItem: normalizeTravelItem,
         linkifyText: linkifyText,
         TRAVEL_TYPES: TRAVEL_TYPES,
