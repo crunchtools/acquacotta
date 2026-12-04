@@ -10,7 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - Travel plugin (#291, spec 017): a Travel tab that replaces the trip spreadsheet and the
   To-do Travel list. Trips carry dates, hotel and room, airport parking, flight and rental
-  car, plus an itinerary with the spreadsheet's columns. It works offline and on a phone,
+  car, plus an itinerary with the spreadsheet's columns, edited in place in the table
+  (the Event chip is a picker). It works offline and on a phone,
   has a server-written, hash-chained change history no client can rewrite, downloads an
   .ics for the family calendar, and is fully drivable over MCP.
 

@@ -26,7 +26,6 @@ RECORD_MODALS = {
     "discussion-edit-modal",
     "rt-detail-modal",
     "travel-trip-modal",
-    "travel-item-modal",
 }
 
 
