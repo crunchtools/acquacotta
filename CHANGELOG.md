@@ -11,8 +11,8 @@ All notable changes to this project are documented here. The format follows
 - Travel plugin (#291, spec 017): a Travel tab that replaces the trip spreadsheet and the
   To-do Travel list. Trips carry dates, hotel and room, airport parking, flight and rental
   car, plus an itinerary typed after schema.org's reservations (Flight, Train, Bus, Boat,
-  Car, Taxi, Lodging, Food, Activity, each with its steps), with status, confirmation,
-  per-currency costs, payer, who and tags, edited in place and reordered by dragging. Each
+  Car, Taxi, Lodging, Food, Activity, each with its steps), with status and per-currency
+  costs, edited in place and reordered by dragging. Each
   trip card shows its room and parking, editable in place. It works offline and on a phone,
   has a server-written, hash-chained change history no client can rewrite, downloads an
   .ics for the family calendar, and is fully drivable over MCP.

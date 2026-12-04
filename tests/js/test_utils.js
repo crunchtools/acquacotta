@@ -671,7 +671,7 @@ describe('normalizeTravelItem', function() {
 
     it('should fill defaults and keep steps valid for the type', function() {
         var row = utils.normalizeTravelItem({ type: 'Lodging' });
-        expect([row.step, row.status, row.currency, row.who, row.cost]).toEqual(['Check In', 'Idea', 'USD', [], null]);
+        expect([row.step, row.status, row.currency, row.cost]).toEqual(['Check In', 'Idea', 'USD', null]);
         expect(utils.normalizeTravelItem({ type: 'Food', step: 'Depart' }).step).toBe('');
     });
 });

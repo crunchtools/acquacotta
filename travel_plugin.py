@@ -70,7 +70,6 @@ STEPS = {
     "Activity": (),
 }
 ITEM_STATUSES = ("Idea", "To book", "Booked", "Paid", "Cancelled")
-PAYERS = ("Me", "Corporate card", "Reimbursable")
 # The first spreadsheet's Event column, and what each becomes (see _from_event).
 LEGACY_EVENTS = {
     "Depart": (None, "Depart"),
@@ -101,13 +100,11 @@ TRIP_TEXT_FIELDS = (
     "rental_car",
     "notes",
 )
-ITEM_TEXT_FIELDS = ("country", "city", "reservation", "confirmation", "description", "notes")
-ITEM_LIST_FIELDS = ("who", "tags")
+ITEM_TEXT_FIELDS = ("country", "city", "reservation", "description", "notes")
 # The non-text fields an MCP tool may set on a trip or an itinerary row.
 _TRIP_SCALARS = ("status", "start_date", "end_date", "on_family_calendar", "trip_map")
 _ITEM_FIELDS = (
     *ITEM_TEXT_FIELDS,
-    *ITEM_LIST_FIELDS,
     "date",
     "time",
     "type",
@@ -116,7 +113,6 @@ _ITEM_FIELDS = (
     "map",
     "cost",
     "currency",
-    "paid_by",
 )
 # Fields a diff ignores: bookkeeping, not something the user changed.
 _UNTRACKED = ("updated_at", "created_at")
@@ -127,8 +123,6 @@ _TIME_RE = re.compile(r"\A([01]\d|2[0-3]):[0-5]\d\Z")
 _MAX_STR = 2000
 _MAX_TRIPS = 2000
 _MAX_ITEMS = 500
-_MAX_LABELS = 20  # names in a row's who or tags
-_MAX_LABEL = 60
 _CURRENCY_RE = re.compile(r"\A[A-Z]{3}\Z")
 _HISTORY_LIMIT = 50
 _ROW_PATH = 2  # ["items", <id>]: a whole row added or removed
@@ -220,21 +214,6 @@ def _clean_texts(record, fields):
     return {field: _clean_text(record.get(field), field) for field in fields}
 
 
-def _clean_labels(value, name):
-    """A list of short names (who, tags): trimmed, de-duplicated, in order."""
-    if value in (None, ""):
-        return []
-    if not isinstance(value, list) or len(value) > _MAX_LABELS:
-        raise ValueError(f"{name} must be a list of at most {_MAX_LABELS} names")
-    labels = []
-    for label in value:
-        if not isinstance(label, str) or len(label.strip()) > _MAX_LABEL:
-            raise ValueError(f"each of {name} must be a string up to {_MAX_LABEL} characters")
-        if label.strip() and label.strip() not in labels:
-            labels.append(label.strip())
-    return labels
-
-
 def _from_event(item):
     """The type, step and status a row from the first spreadsheet (an Event
     column, no type) stands for. utils.js normalizeTravelItem does the same."""
@@ -248,6 +227,20 @@ def _from_event(item):
     return kind, step, status
 
 
+def _clean_step(kind, step):
+    """A type with steps always has one (its first when unset); one without, none."""
+    steps = STEPS[kind]
+    return _clean_choice(step, steps, f"step for {kind}", steps[0]) if steps else ""
+
+
+def _clean_currency(value):
+    """An ISO 4217 code, upper-cased; unset is USD."""
+    currency = value or "USD"
+    if not isinstance(currency, str) or not _CURRENCY_RE.match(currency.upper()):
+        raise ValueError("currency must be a three-letter ISO 4217 code")
+    return currency.upper()
+
+
 def clean_item(item):
     """Validate one itinerary row; return a clean copy or raise ValueError."""
     if not isinstance(item, dict):
@@ -257,31 +250,20 @@ def clean_item(item):
     else:
         kind = _clean_choice(item.get("type"), TYPES, "type", "Activity")
         step, status = item.get("step") or "", item.get("status")
-    steps = STEPS[kind]
-    if step not in steps:  # a type with steps always has one; one without, none
-        if step and not steps:
-            step = ""
-        elif steps:
-            step = steps[0] if not step else _clean_choice(step, steps, f"step for {kind}", steps[0])
-    currency = (item.get("currency") or "USD").upper()
-    if not isinstance(currency, str) or not _CURRENCY_RE.match(currency):
-        raise ValueError("currency must be a three-letter ISO 4217 code")
     clean = {
         "id": _clean_id(item.get("id"), "item id"),
         "date": _clean_date(item.get("date"), "item date"),
         "time": _clean_time(item.get("time")),
         "type": kind,
-        "step": step,
+        "step": _clean_step(kind, step),
         "status": _clean_choice(status, ITEM_STATUSES, "status", "Idea"),
         # A place to look up (GVA, CERN, ULB Solbosch) or a link; the UI turns a
         # place into a map search and only ever links http(s).
         "map": _clean_text(item.get("map"), "map").strip(),
         "cost": _clean_cost(item.get("cost")),
-        "currency": currency,
-        "paid_by": _clean_choice(item.get("paid_by"), PAYERS, "paid_by", ""),
+        "currency": _clean_currency(item.get("currency")),
     }
     clean.update(_clean_texts(item, ITEM_TEXT_FIELDS))
-    clean.update({field: _clean_labels(item.get(field), field) for field in ITEM_LIST_FIELDS})
     return clean
 
 
@@ -964,8 +946,8 @@ def register_mcp_tools(mcp, require_ctx):
             start_date, end_date, destination, purpose, hotel, hotel_address, room,
             hotel_confirmation, airport, parking, flight, rental_car, notes,
             on_family_calendar, items (itinerary rows: id, date, time, type,
-            step, status, country, city, map, reservation, confirmation, cost,
-            currency, paid_by, who, tags, description, notes) and link.
+            step, status, country, city, map, reservation, cost, currency,
+            description, notes) and link.
         """
         return [_link(t) for t in _call(query_trips, upcoming, q)]
 
@@ -1079,12 +1061,8 @@ def register_mcp_tools(mcp, require_ctx):
         time: str = "",
         map: str = "",
         reservation: str = "",
-        confirmation: str = "",
         cost: float | None = None,
         currency: str = "USD",
-        paid_by: str = "",
-        who: list[str] | None = None,
-        tags: list[str] | None = None,
         description: str = "",
         notes: str = "",
     ) -> dict:
@@ -1103,11 +1081,8 @@ def register_mcp_tools(mcp, require_ctx):
             city, country: Where.
             time: Local time as HH:MM (24-hour), or "".
             map: The place to look up on a map (an airport code, a venue) or a link.
-            reservation: Provider and detail (UA 956, seat 23C; Hotel Ibis).
-            confirmation: The confirmation number shown at a counter.
+            reservation: Provider, booking detail and confirmation number.
             cost: Amount, a number, in currency (ISO 4217, default USD).
-            paid_by: Me, Corporate card or Reimbursable, or "".
-            who: Travellers on this row; tags: free labels (Work, Must-do).
             description, notes: Free text.
         """
         fields = {k: v for k, v in locals().items() if k in _ITEM_FIELDS}
@@ -1129,17 +1104,13 @@ def register_mcp_tools(mcp, require_ctx):
         time: str | None = None,
         map: str | None = None,
         reservation: str | None = None,
-        confirmation: str | None = None,
         cost: float | None = None,
         currency: str | None = None,
-        paid_by: str | None = None,
-        who: list[str] | None = None,
-        tags: list[str] | None = None,
         description: str | None = None,
         notes: str | None = None,
     ) -> dict:
         """Change fields on one itinerary row; only the ones given change (see
-        add_itinerary_item). who and tags replace the whole list."""
+        add_itinerary_item)."""
         fields = {k: v for k, v in locals().items() if k in _ITEM_FIELDS}
         item = _call(modify_item, trip_id, item_id, fields)
         if item is None:

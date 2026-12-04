@@ -84,9 +84,6 @@ class TestValidation:
             {"type": "Flight", "step": "Check In"},
             {"status": "Maybe"},
             {"currency": "euro"},
-            {"paid_by": "Someone"},
-            {"tags": "Work"},
-            {"who": ["x" * 61]},
             {"time": "25:00"},
             {"cost": "12"},
             {"cost": True},
@@ -112,14 +109,10 @@ class TestValidation:
         assert (clean["type"], clean["step"], clean["status"]) == expected
         assert "event" not in clean
 
-    def test_clean_item_defaults_steps_and_trims_labels(self):
-        clean = tp.clean_item({"id": str(uuid.uuid4()), "type": "Lodging", "who": [" Scott ", "Scott", ""]})
-        assert (clean["step"], clean["status"], clean["currency"], clean["who"]) == (
-            "Check In",
-            "Idea",
-            "USD",
-            ["Scott"],
-        )
+    def test_clean_item_defaults_steps(self):
+        clean = tp.clean_item({"id": str(uuid.uuid4()), "type": "Lodging", "who": ["Scott"]})
+        assert (clean["step"], clean["status"], clean["currency"]) == ("Check In", "Idea", "USD")
+        assert "who" not in clean  # unknown fields are dropped
         assert tp.clean_item({"id": str(uuid.uuid4()), "type": "Food", "step": "Depart"})["step"] == ""
 
     def test_clean_item_rounds_cost_and_keeps_the_map_place(self):
@@ -306,11 +299,10 @@ class TestMcpTools:
             type="Flight",
             step="Arrive",
             city="Cleveland",
-            who=["Scott", "Scott"],
         )
         tools("update_trip", trip_id=trip["id"], parking="3B North")
         [row] = tools("list_itinerary", trip_id=trip["id"], date="2027-04-22")
-        assert (row["city"], row["type"], row["step"], row["who"]) == ("Cleveland", "Flight", "Arrive", ["Scott"])
+        assert (row["city"], row["type"], row["step"]) == ("Cleveland", "Flight", "Arrive")
         [summary] = tools("travel_summary")
         assert summary["room"] == "707" and summary["parking"] == "3B North"
         history = tools("travel_history", trip_id=trip["id"])

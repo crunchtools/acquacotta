@@ -556,7 +556,6 @@
         Car: ['Pick Up', 'Drop Off'], Taxi: ['Pick Up', 'Drop Off'], Lodging: ['Check In', 'Check Out'], Food: [], Activity: []
     };
     var TRAVEL_STATUSES = ['Idea', 'To book', 'Booked', 'Paid', 'Cancelled'];
-    var TRAVEL_PAYERS = ['Me', 'Corporate card', 'Reimbursable'];
     var LEGACY_EVENTS = {
         'Depart': [null, 'Depart'], 'Arrive': [null, 'Arrive'], 'Check In': ['Lodging', 'Check In'],
         'Check Out': ['Lodging', 'Check Out'], 'Rent Car': ['Car', 'Pick Up'], 'Return Car': ['Car', 'Drop Off'],
@@ -581,15 +580,13 @@
             row.step = mapped[1];
             row.status = row.status || (text.indexOf('tbd') >= 0 ? 'To book' : 'Booked');
         }
-        delete row.event;
+        ['event', 'confirmation', 'paid_by', 'who', 'tags'].forEach(function(f) { delete row[f]; });
         if (TRAVEL_TYPES.indexOf(row.type) < 0) row.type = 'Activity';
         var steps = TRAVEL_STEPS[row.type];
         if (steps.indexOf(row.step) < 0) row.step = steps[0] || '';
         if (TRAVEL_STATUSES.indexOf(row.status) < 0) row.status = 'Idea';
-        if (TRAVEL_PAYERS.indexOf(row.paid_by) < 0) row.paid_by = '';
         row.currency = /^[A-Z]{3}$/.test(row.currency || '') ? row.currency : 'USD';
-        ['who', 'tags'].forEach(function(f) { row[f] = Array.isArray(row[f]) ? row[f] : []; });
-        ['country', 'city', 'reservation', 'confirmation', 'description', 'notes', 'map', 'time'].forEach(function(f) {
+        ['country', 'city', 'reservation', 'description', 'notes', 'map', 'time'].forEach(function(f) {
             if (typeof row[f] !== 'string') row[f] = '';
         });
         if (row.cost === undefined) row.cost = null;
@@ -651,7 +648,7 @@
             var cost = (row.cost || '').replace(/[^0-9.\-]/g, '');
             var fields = {
                 date: date, time: row.time || '', country: row.country || '', city: row.city || '',
-                map: row.map || '', reservation: row.reservation || '', confirmation: row.confirmation || '',
+                map: row.map || '', reservation: row.reservation || '',
                 cost: cost === '' ? null : Number(cost), currency: /€|eur/i.test(row.cost || '') ? 'EUR' : 'USD',
                 description: row.description || '', notes: row.notes || ''
             };
@@ -738,8 +735,7 @@
         linkifyText: linkifyText,
         TRAVEL_TYPES: TRAVEL_TYPES,
         TRAVEL_STEPS: TRAVEL_STEPS,
-        TRAVEL_STATUSES: TRAVEL_STATUSES,
-        TRAVEL_PAYERS: TRAVEL_PAYERS
+        TRAVEL_STATUSES: TRAVEL_STATUSES
     };
 
     // Browser global

@@ -383,11 +383,9 @@
         .ev.ty-activity.end, .ev.ty-taxi.end { color: var(--c); }
         /* Status and payer chips are outlined, so they never read as a type. */
         .ev.st { background: transparent; color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
+        .ev.st[class*="ty-"] { color: color-mix(in srgb, var(--c) 55%, #fff); }  /* a step, in its type's colour */
         .st-idea { --c: #9ca3af; } .st-to-book { --c: #f59e0b; } .st-booked { --c: #60a5fa; } .st-paid { --c: #4ade80; }
         .st-cancelled { --c: #f87171; } .st-none { --c: var(--bg-tertiary); }
-        .pay-me { --c: #a5b4fc; } .pay-corporate-card { --c: #67e8f9; } .pay-reimbursable { --c: #fbbf24; }
-        .lbl { display: inline-block; font-size: 0.72rem; padding: 0.1rem 0.5rem; border-radius: 999px; margin: 0.08rem 0.15rem 0.08rem 0;
-            background: color-mix(in srgb, var(--c) 30%, transparent); color: color-mix(in srgb, var(--c) 35%, #fff); white-space: nowrap; }
         .travel-card .todo-title { display: flex; justify-content: space-between; gap: 0.5rem; }
         .travel-when { font-size: 0.8rem; color: var(--success); white-space: nowrap; font-weight: 500; }
         .travel-facts {
@@ -419,8 +417,8 @@
            (less a gutter) and scrolls sideways inside that. Fixed column widths
            mean nothing moves while a cell is edited. */
         .travel-table-wrap { overflow-x: auto; background: var(--bg-secondary); border-radius: 8px;
-            width: calc(100vw - 2rem); position: relative; left: 50%; transform: translateX(-50%); max-width: 118rem; }
-        .travel-table { border-collapse: collapse; font-size: 0.85rem; table-layout: fixed; width: max-content; min-width: 100%; }
+            width: calc(100vw - 2rem); position: relative; left: 50%; transform: translateX(-50%); max-width: 110rem; }
+        .travel-table { border-collapse: collapse; font-size: 0.85rem; table-layout: fixed; width: 100%; min-width: 62rem; }
         .travel-table th {
             text-align: left; font-weight: 600; padding: 0.55rem 0.5rem; color: var(--text-secondary);
             border-bottom: 2px solid var(--bg-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -462,21 +460,13 @@
         .travel-editor select { width: auto; background: var(--bg-tertiary); }
         .travel-editor .travel-editor-hint { position: absolute; top: 100%; left: 0; margin-top: 0.3rem; font-size: 0.7rem; color: var(--text-secondary);
             background: var(--bg-primary); padding: 0.15rem 0.4rem; border-radius: 4px; white-space: nowrap; }
-        .travel-pop { position: absolute; left: 0; top: 0; z-index: 25; min-width: 14rem; max-width: 20rem; background: var(--bg-primary);
-            box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgba(0,0,0,0.35); border-radius: 6px; padding: 0.5rem; }
-        .travel-pop .lbl { cursor: pointer; opacity: 0.45; font-size: 0.8rem; padding: 0.2rem 0.6rem; }
-        .travel-pop .lbl.on { opacity: 1; box-shadow: inset 0 0 0 1.5px var(--c); }
-        .travel-pop input { margin-top: 0.4rem; font-size: 0.85rem; padding: 0.35rem 0.5rem; }
         .ev-pick { position: relative; display: inline-block; max-width: 100%; vertical-align: middle; }
         .ev-pick > .ev { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
         .ev-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; padding: 0; margin: 0; border: none; }
-        .ev-pick > select option, .ev-pick > select optgroup { background: var(--bg-secondary); color: var(--text-primary); }
+        .ev-pick > select option { background: var(--bg-secondary); color: var(--text-primary); }
         .ev-pick:focus-within > .ev { outline: 2px solid var(--accent); outline-offset: 1px; }
         .ev-caret { display: inline-block; margin-left: 0.35rem; border: 0.22rem solid transparent; border-top-color: currentColor;
             border-bottom: 0; vertical-align: middle; opacity: 0.8; }
-        .ev.st-none { color: var(--text-secondary); box-shadow: inset 0 0 0 1px var(--bg-tertiary); }
-        .travel-table .ev-pick:has(.st-none) { opacity: 0; }
-        .travel-table tr:hover .ev-pick:has(.st-none), .travel-table .ev-pick:has(.st-none):focus-within { opacity: 1; }
         select.ev { appearance: none; -webkit-appearance: none; border: none; cursor: pointer; font-family: inherit; padding-right: 1.3rem;
             background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
             background-position: right 0.55rem center, right 0.3rem center; background-size: 0.25rem 0.25rem; background-repeat: no-repeat;
@@ -9190,8 +9180,7 @@
             parking: 'Parking', flight: 'Flight', rental_car: 'Rental car', purpose: 'Purpose', notes: 'Notes',
             on_family_calendar: 'Family calendar', date: 'Date', time: 'Time', event: 'Event', city: 'City',
             country: 'Country', map: 'Map', reservation: 'Reservation', cost: 'Cost', description: 'Description',
-            type: 'Type', step: 'Step', confirmation: 'Confirmation #', currency: 'Currency', paid_by: 'Paid by',
-            who: 'Who', tags: 'Tags'
+            type: 'Type', step: 'Step', currency: 'Currency'
         };
 
         function travelToday() {
@@ -9239,17 +9228,6 @@
         const travelIsEnd = i => !!i.step && AcquacottaUtils.TRAVEL_STEPS[i.type].indexOf(i.step) === 1;
         const travelTypeClass = i => `ty-${travelSlug(i.type)}${travelIsEnd(i) ? ' end' : ''}`;
         const travelTypeLabel = i => i.step ? `${i.type} · ${i.step}` : i.type;
-
-        // A who or tag label's colour: the same name is always the same colour.
-        function travelLabelHue(name) {
-            let h = 0;
-            for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
-            return h;
-        }
-
-        function travelLabels(names) {
-            return (names || []).map(n => `<span class="lbl" style="--c: hsl(${travelLabelHue(n)} 60% 55%)">${escapeHtml(n)}</span>`).join('');
-        }
 
         // A Map cell is a place to look up (GVA, ULB Solbosch) or a link of its own.
         function travelMapLink(place) {
@@ -9395,35 +9373,32 @@
         // takes that day's date. Every cell edits in place: the chips are pickers,
         // other cells open an editor floating over the cell (see openTravelEditor),
         // so nothing in the table moves. On a phone a card opens its fields.
-        // Table columns: field, header, kind of editor, width (rem)
+        // Table columns: field, header, kind of editor, width (rem). Description
+        // and Notes have none: they share what the window has left.
         const TRAVEL_COLUMNS = [
-            ['date', 'Date', 'date', 3.6], ['day', 'Day', 'day', 3.4], ['time', 'Time', 'time', 4.2],
-            ['type', 'Type', 'type', 9], ['status', 'Status', 'status', 6.4],
-            ['country', 'Country', 'line', 6.5], ['city', 'City', 'line', 6.5], ['map', 'Map', 'line', 8],
-            ['reservation', 'Reservation', 'text', 9], ['confirmation', 'Conf. #', 'line', 6.5],
-            ['cost', 'Cost', 'cost', 6.4], ['paid_by', 'Paid by', 'paid_by', 7.6],
-            ['who', 'Who', 'labels', 7], ['tags', 'Tags', 'labels', 7],
-            ['description', 'Description', 'text', 13], ['notes', 'Notes', 'text', 13]
+            ['date', 'Date', 'date', 3.4], ['day', 'Day', 'day', 3.2], ['time', 'Time', 'time', 3.8],
+            ['type', 'Type', 'type', 6], ['step', 'Step', 'step', 7.4], ['status', 'Status', 'status', 6],
+            ['country', 'Country', 'line', 6], ['city', 'City', 'line', 6], ['map', 'Map', 'line', 7],
+            ['reservation', 'Reservation', 'text', 9], ['cost', 'Cost', 'cost', 5.6],
+            ['description', 'Description', 'text', null], ['notes', 'Notes', 'text', null]
         ];
         let travelOpenCard = null;  // the phone card showing its fields
 
+        // A new type keeps the step when it has one of that name (Flight to Train),
+        // else takes its first (see normalizeTravelItem).
         function travelTypeSelect(i) {
-            const groups = AcquacottaUtils.TRAVEL_TYPES.map(type => {
-                const steps = AcquacottaUtils.TRAVEL_STEPS[type];
-                const opts = (steps.length ? steps : ['']).map(step => {
-                    const v = `${type}|${step}`;
-                    return `<option value="${v}" ${type === i.type && step === i.step ? 'selected' : ''}>${escapeHtml(step ? `${type} · ${step}` : type)}</option>`;
-                }).join('');
-                return steps.length ? `<optgroup label="${type}">${opts}</optgroup>` : opts;
-            }).join('');
-            return travelPicker(`ev ${travelTypeClass(i)}`, travelTypeLabel(i),
-                `<select aria-label="Type" onclick="event.stopPropagation()" onchange="saveTravelType('${i.id}', this.value)">${groups}</select>`);
+            return travelChoiceSelect(i, 'type', AcquacottaUtils.TRAVEL_TYPES, `ty-${travelSlug(i.type)}`).replace('ev st', 'ev');
         }
 
-        function travelChoiceSelect(i, field, choices, cls, blank) {
-            const opts = (blank ? [''] : []).concat(choices).map(c =>
-                `<option value="${escapeHtml(c)}" ${c === i[field] ? 'selected' : ''}>${escapeHtml(c || blank)}</option>`).join('');
-            return travelPicker(`ev st ${cls}`, i[field] || blank,
+        // The step chip is outlined in the type's colour; Food and Activity have none.
+        function travelStepSelect(i) {
+            const steps = AcquacottaUtils.TRAVEL_STEPS[i.type];
+            return steps.length ? travelChoiceSelect(i, 'step', steps, `ty-${travelSlug(i.type)}`) : '';
+        }
+
+        function travelChoiceSelect(i, field, choices, cls) {
+            const opts = choices.map(c => `<option value="${escapeHtml(c)}" ${c === i[field] ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
+            return travelPicker(`ev st ${cls}`, i[field],
                 `<select aria-label="${field}" onclick="event.stopPropagation()" onchange="saveTravelField('${i.id}', '${field}', this.value)">${opts}</select>`);
         }
 
@@ -9434,16 +9409,13 @@
         }
 
         const travelStatusSelect = i => travelChoiceSelect(i, 'status', AcquacottaUtils.TRAVEL_STATUSES, `st-${travelSlug(i.status)}`);
-        const travelPaidSelect = i => travelChoiceSelect(i, 'paid_by', AcquacottaUtils.TRAVEL_PAYERS,
-            i.paid_by ? `pay-${travelSlug(i.paid_by)}` : 'st-none', '—');
 
         // What a cell shows when it is not being edited
         function travelCellView(i, field) {
             if (field === 'date') return i.date ? escapeHtml(`${i.date.slice(5, 7)}/${i.date.slice(8, 10)}`) : 'No date';
             if (field === 'day') return i.date ? escapeHtml(new Date(i.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'short' })) : '';
             if (field === 'cost') return escapeHtml(travelMoney(i.cost, i.currency));
-            if (field === 'who' || field === 'tags') return travelLabels(i[field]);
-            if (['notes', 'description', 'reservation', 'confirmation'].includes(field)) return travelLinkify(i[field]);
+            if (['notes', 'description', 'reservation'].includes(field)) return travelLinkify(i[field]);
             if (field === 'map' && i.map) return travelMapLink(i.map);
             return escapeHtml(i[field] || '');
         }
@@ -9462,8 +9434,8 @@
                 const first = n === 0 || items[n - 1].date !== i.date;
                 const cells = TRAVEL_COLUMNS.map(([field, , kind]) => {
                     if (kind === 'type') return `<td class="travel-chip-cell">${travelTypeSelect(i)}</td>`;
+                    if (kind === 'step') return `<td class="travel-chip-cell">${travelStepSelect(i)}</td>`;
                     if (kind === 'status') return `<td class="travel-chip-cell">${travelStatusSelect(i)}</td>`;
-                    if (kind === 'paid_by') return `<td class="travel-chip-cell">${travelPaidSelect(i)}</td>`;
                     // Day follows from Date: shown, never stored; the day's + lives here.
                     if (kind === 'day') {
                         return `<td class="travel-day-cell">${first ? `${travelCellView(i, 'day')} ${addOnDay(i.date)}` : ''}</td>`;
@@ -9476,13 +9448,13 @@
                 const classes = ['travel-row', first && n ? 'travel-new-day' : '', i.status === 'Cancelled' ? 'travel-cancelled' : ''].join(' ');
                 return `<tr class="${classes}" data-row="${i.id}"><td class="travel-drag">${handle(i)}</td>${cells}<td class="travel-del">${del(i)}</td></tr>`;
             }).join('');
-            const cols = `<col style="width: 2rem">${TRAVEL_COLUMNS.map(c => `<col style="width: ${c[3]}rem">`).join('')}<col style="width: 2.2rem">`;
+            const cols = `<col style="width: 2rem">${TRAVEL_COLUMNS.map(c => c[3] ? `<col style="width: ${c[3]}rem">` : '<col>').join('')}<col style="width: 2.2rem">`;
             const head = TRAVEL_COLUMNS.map(([field, label]) => `<th class="${field === 'cost' ? 'travel-cost' : ''}">${label}</th>`).join('');
             const costAt = TRAVEL_COLUMNS.findIndex(c => c[0] === 'cost');
             const table = `<div class="travel-table-wrap"><table class="travel-table"><colgroup>${cols}</colgroup>
                 <thead><tr><th></th>${head}<th></th></tr></thead>
                 <tbody>${rows}
-                    <tr class="travel-total-row"><td colspan="${costAt}"></td><td>Total</td><td class="travel-cost" colspan="2">${escapeHtml(travelTotals(t))}</td>
+                    <tr class="travel-total-row"><td colspan="${costAt}"></td><td>Total</td><td class="travel-cost">${escapeHtml(travelTotals(t))}</td>
                         <td colspan="${TRAVEL_COLUMNS.length - costAt}"></td></tr>
                 </tbody></table></div>`;
 
@@ -9493,11 +9465,8 @@
                 const where = [i.city, i.country].filter(Boolean).join(', ');
                 const meta = [];
                 if (i.reservation) meta.push(`<span>${travelLinkify(i.reservation)}</span>`);
-                if (i.confirmation) meta.push(`<span>#${escapeHtml(i.confirmation)}</span>`);
                 if (i.cost !== null) meta.push(`<span>${escapeHtml(travelMoney(i.cost, i.currency))}</span>`);
-                if (i.paid_by) meta.push(`<span class="ev st pay-${travelSlug(i.paid_by)}">${escapeHtml(i.paid_by)}</span>`);
                 if (i.map) meta.push(travelMapLink(i.map));
-                const labels = travelLabels(i.who) + travelLabels(i.tags);
                 return `${head}<div class="todo-item travel-item-card ty-${travelSlug(i.type)}" data-row="${i.id}" onclick="openTravelCard('${i.id}')">
                     <div class="travel-drag">${handle(i)}</div>
                     <div class="todo-content">
@@ -9507,7 +9476,6 @@
                             <span>${escapeHtml(i.description || where || 'Tap to fill in')}</span></div>
                         ${i.description && where ? `<div class="todo-notes-preview">${escapeHtml(where)}</div>` : ''}
                         ${meta.length ? `<div class="todo-meta">${meta.join('')}</div>` : ''}
-                        ${labels ? `<div class="todo-meta">${labels}</div>` : ''}
                         ${i.notes ? `<div class="todo-meta">${travelLinkify(i.notes)}</div>` : ''}
                     </div>
                     <div class="travel-del">${del(i)}</div>
@@ -9517,10 +9485,10 @@
         }
 
         // A phone card opened in place: the chips as pickers, every other field an
-        // input that saves when it changes. Who and Tags are comma-separated here.
+        // input that saves when it changes.
         function renderTravelCardForm(i, handle, del) {
             const field = (f, label, type = 'text', wide = false) => {
-                const value = f === 'who' || f === 'tags' ? i[f].join(', ') : (i[f] ?? '');
+                const value = i[f] ?? '';
                 const control = type === 'textarea'
                     ? `<textarea rows="2" data-item="${i.id}" data-field="${f}" onchange="commitTravelInput(this)">${escapeHtml(value)}</textarea>`
                     : `<input type="${type}" ${type === 'number' ? 'step="0.01" inputmode="decimal"' : ''} value="${escapeHtml(value)}" data-item="${i.id}" data-field="${f}" onchange="commitTravelInput(this)">`;
@@ -9530,18 +9498,17 @@
             return `<div class="todo-item travel-item-card travel-card-open ty-${travelSlug(i.type)}" data-row="${i.id}">
                 <div class="travel-drag">${handle(i)}</div>
                 <div class="todo-content">
-                    <div class="travel-card-top">${travelTypeSelect(i)} ${travelStatusSelect(i)} ${travelPaidSelect(i)}
+                    <div class="travel-card-top">${travelTypeSelect(i)} ${travelStepSelect(i)} ${travelStatusSelect(i)}
                         <button class="secondary" onclick="closeTravelCard()">Done</button></div>
                     <div class="travel-card-grid">
                         ${field('description', 'Description', 'text', true)}
                         ${field('date', 'Date', 'date')}${field('time', 'Time', 'time')}
                         ${field('city', 'City')}${field('country', 'Country')}
-                        ${field('reservation', 'Reservation')}${field('confirmation', 'Confirmation #')}
+                        ${field('reservation', 'Reservation', 'text', true)}
                         ${field('cost', 'Cost', 'number')}
                         <label class="travel-card-field"><span>Currency</span><select data-item="${i.id}" data-field="currency" onchange="commitTravelInput(this)">
                             ${currencies.map(c => `<option ${c === i.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
                         ${field('map', 'Map (place or link)', 'text', true)}
-                        ${field('who', 'Who')}${field('tags', 'Tags')}
                         ${field('notes', 'Notes', 'textarea', true)}
                     </div>
                 </div>
@@ -9611,14 +9578,13 @@
             setTimeout(() => document.addEventListener('pointerdown', outside, true));
         }
 
-        // A table cell's editor: a floating input, or for Who and Tags the label picker.
+        // A table cell's editor, floating over it.
         async function editTravelCell(td) {
-            if (td.querySelector('.travel-editor, .travel-pop')) return;
+            if (td.querySelector('.travel-editor')) return;
             const t = await Storage.getTrip(travelCurrentTripId);
             const item = t?.items.find(i => i.id === td.dataset.item);
             if (!item) return;
             const field = td.dataset.field;
-            if (td.dataset.kind === 'labels') return openTravelLabels(td, item, field);
             openTravelEditor(td, td.dataset.kind, field === 'cost' ? item.cost : item[field], async (value, step, keep) => {
                 if (keep) {
                     if (field === 'cost') {
@@ -9638,79 +9604,17 @@
             if (next) editTravelCell(next);
         }
 
-        // Every who or tag used on any trip, so a name is picked, not retyped.
-        async function travelKnownLabels(field) {
-            const names = new Set();
-            for (const trip of await Storage.getTrips()) for (const i of trip.items) for (const n of i[field]) names.add(n);
-            return [...names].sort((a, b) => a.localeCompare(b));
-        }
-
-        // Who and Tags: a picker floating over the cell. A tap turns a label on or
-        // off, typing a new one and Enter adds it; each change saves at once.
-        async function openTravelLabels(td, item, field) {
-            const chosen = [...item[field]];
-            const known = [...new Set([...(await travelKnownLabels(field)), ...chosen])];
-            const pop = document.createElement('div');
-            pop.className = 'travel-pop';
-            const draw = () => {
-                pop.innerHTML = known.map(n => `<span class="lbl ${chosen.includes(n) ? 'on' : ''}" data-name="${escapeHtml(n)}"
-                    style="--c: hsl(${travelLabelHue(n)} 60% 55%)">${escapeHtml(n)}</span>`).join('')
-                    + `<input type="text" placeholder="${field === 'who' ? 'Add a person' : 'Add a tag'}, Enter">`;
-                pop.querySelector('input').addEventListener('keydown', onKey);
-            };
-            const save = () => saveTravelFields(item.id, { [field]: [...chosen] }, { render: false });
-            const onKey = async e => {
-                if (e.key === 'Enter' && e.target.value.trim()) {
-                    const name = e.target.value.trim();
-                    if (!known.includes(name)) known.push(name);
-                    if (!chosen.includes(name)) chosen.push(name);
-                    draw();
-                    pop.querySelector('input').focus();
-                    await save();
-                } else if (e.key === 'Escape' || e.key === 'Tab') {
-                    e.preventDefault();
-                    close();
-                }
-            };
-            const close = () => {
-                document.removeEventListener('pointerdown', outside, true);
-                renderTripDetail();
-            };
-            const outside = e => { if (!pop.contains(e.target)) close(); };
-            pop.addEventListener('click', async e => {
-                e.stopPropagation();
-                const name = e.target.closest('.lbl')?.dataset.name;
-                if (!name) return;
-                const at = chosen.indexOf(name);
-                at >= 0 ? chosen.splice(at, 1) : chosen.push(name);
-                e.target.classList.toggle('on', at < 0);
-                await save();
-            });
-            draw();
-            td.appendChild(pop);
-            if (pop.getBoundingClientRect().right > window.innerWidth - 8) { pop.style.left = 'auto'; pop.style.right = '0'; }
-            pop.querySelector('input').focus();
-            setTimeout(() => document.addEventListener('pointerdown', outside, true));
-        }
-
         // Save one input's value from an open phone card.
         async function commitTravelInput(input) {
             const field = input.dataset.field;
             let value = input.value.trim();
             if (field === 'cost') value = value === '' ? null : Number(value);
             if (field === 'date') value = value || null;
-            if (field === 'who' || field === 'tags') value = [...new Set(value.split(',').map(s => s.trim()).filter(Boolean))];
             await saveTravelFields(input.dataset.item, { [field]: value });
         }
 
         function saveTravelField(itemId, field, value, opts) {
             return saveTravelFields(itemId, { [field]: value }, opts);
-        }
-
-        // The Type chip carries both type and step ("Flight|Depart").
-        function saveTravelType(itemId, value) {
-            const [type, step] = value.split('|');
-            return saveTravelFields(itemId, { type, step });
         }
 
         // Change fields of one row and save the trip: one history entry per edit.
@@ -10063,13 +9967,13 @@
                 if (/^[\s]*[=+\-@\t\r]/.test(v)) v = "'" + v;
                 return `"${v.replace(/"/g, '""')}"`;
             };
-            const cols = ['date', 'time', 'type', 'step', 'status', 'country', 'city', 'map', 'reservation', 'confirmation',
-                'cost', 'currency', 'paid_by', 'who', 'tags', 'description', 'notes'];
+            const cols = ['date', 'time', 'type', 'step', 'status', 'country', 'city', 'map', 'reservation',
+                'cost', 'currency', 'description', 'notes'];
             const lines = [['trip', 'departure', 'return', ...cols].join(',')];
             for (const t of await Storage.getTrips()) {
                 const head = [t.name, t.start_date, t.end_date];
                 const rows = (t.items || []).length ? t.items : [{}];
-                rows.forEach(i => lines.push([...head, ...cols.map(c => Array.isArray(i[c]) ? i[c].join('; ') : i[c])].map(q).join(',')));
+                rows.forEach(i => lines.push([...head, ...cols.map(c => i[c])].map(q).join(',')));
             }
             const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
             const a = document.createElement('a');
