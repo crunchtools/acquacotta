@@ -1876,8 +1876,12 @@ def api_rt_ticket_action(ticket_id, action):
 # the user's Drive (plugins/social/config.json), is read per request, and is used
 # in memory; the Drive context is the one RT uses.
 def _social_error_response(exc):
-    """502 for an upstream failure (Postiz, Gemini, the page), 400 for bad input."""
-    status = HTTPStatus.BAD_GATEWAY if isinstance(exc, social_plugin.SocialError) else HTTPStatus.BAD_REQUEST
+    """424 for an upstream failure (Postiz, Gemini, the page), 400 for bad input.
+
+    Not 502: Cloudflare swaps an origin 502 for its own text/plain "error code:
+    502", so the page lost the message saying what went wrong.
+    """
+    status = HTTPStatus.FAILED_DEPENDENCY if isinstance(exc, social_plugin.SocialError) else HTTPStatus.BAD_REQUEST
     return jsonify({"error": _client_message(exc)}), status
 
 
@@ -2076,7 +2080,7 @@ def api_social_preview():
     Body: ``{"url": "..."}`` (a POST, so the URL stays out of access logs).
     Returns ``{"url", "title", "site", "image"}`` from ``social_plugin.link_preview``,
     with ``image`` a data: URI or "". 401 when not signed in, 400 for a missing,
-    non-http(s) or non-public URL, 502 when the page can't be fetched.
+    non-http(s) or non-public URL, 424 when the page can't be fetched.
     """
     drive_service, _folder_id = _plugin_drive_context()
     if not drive_service:

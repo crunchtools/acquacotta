@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Social shows why Postiz failed ("Postiz rejected the API key") instead of a bare "HTTP 502". Postiz and Gemini failures (Social and the Assistant) now answer 424, not 502: Cloudflare replaces an origin 502 with its own `error code: 502` page, which dropped the message (a2321).
+
 ### Changed
 
 - ci.yml's `gate` job gains `id-token: write`, so sdlc's scott-rules check can ask the Ashigaru Desk whether Scott approved a fenced rule change (a2271).
