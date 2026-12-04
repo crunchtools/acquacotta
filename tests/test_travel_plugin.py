@@ -803,6 +803,39 @@ class TestRebase:
         assert [i["description"] for i in merged["items"]] == ["r2", "r0"]
         assert merged["parking"] == "3B"
 
+    def test_a_browser_row_lands_after_its_neighbour(self, store):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        for n in range(2):
+            tp.add_item(None, "f", trip["id"], {"date": "2026-12-08", "description": f"r{n}"})
+        trips, base = self._browser_view()
+        tp.modify_trip(None, "f", trip["id"], {"parking": "3B"})
+        items = trips[0]["items"]
+        fresh = tp.clean_item({"id": str(uuid.uuid4()), "date": "2026-12-01", "description": "new"})
+        trips[0]["items"] = [items[0], fresh, items[1]]
+        [merged] = tp.sync_from_web(None, "f", trips, base, "tab-1")["trips"]
+        assert [i["description"] for i in merged["items"]] == ["r0", "new", "r1"]
+
+    def test_a_browser_row_goes_first_when_no_earlier_row_survives(self, store):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        tp.add_item(None, "f", trip["id"], {"date": "2026-12-08", "description": "r0"})
+        trips, base = self._browser_view()
+        tp.remove_item(None, "f", trip["id"], trips[0]["items"][0]["id"])  # gone since the browser looked
+        fresh = tp.clean_item({"id": str(uuid.uuid4()), "date": "2026-12-09", "description": "new"})
+        trips[0]["items"] = [trips[0]["items"][0], fresh]
+        [merged] = tp.sync_from_web(None, "f", trips, base, "tab-1")["trips"]
+        assert [i["description"] for i in merged["items"]] == ["new"]
+
+    def test_a_busy_file_is_a_503(self, authenticated_session, monkeypatch):
+        import app as app_module
+
+        def busy(*args, **kwargs):
+            raise TimeoutError("the travel file is busy; try again")
+
+        monkeypatch.setattr(app_module, "_plugin_drive_context", lambda: ("svc", "f"))
+        monkeypatch.setattr(tp, "sync_from_web", busy)
+        res = authenticated_session.post("/api/travel/sync", json={"trips": [], "base": None, "writer": "t"})
+        assert res.status_code == 503 and "try again" in res.get_json()["error"]
+
     def test_no_base_sees_nothing(self, store):
         trip = tp.add_trip(None, "f", {"name": "London"})
         stale = [{**copy.deepcopy(trip), "name": "Renamed offline"}]

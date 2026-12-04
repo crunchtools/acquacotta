@@ -155,6 +155,89 @@ test('a poll with nothing pending reconciles local todos to the cloud copy', asy
     assert.deepEqual(await todoTitles(page), []);
 });
 
+// Travel: the push carries the history cursor and takes in the server's merge.
+const TRAVEL_SYNC = 'POST /api/travel/sync';
+
+async function fireTravelPush(page) {
+    const timers = await page.evaluate(() => __timers.list());
+    assert.equal(timers.length, 1, `expected one queued timer, got ${JSON.stringify(timers)}`);
+    await page.evaluate(id => __timers.fire(id), timers[0].id);
+}
+
+const saveTrip = (page, trip) => page.evaluate(t => Storage.saveTrip(t), trip);
+const travelPushes = page => page.evaluate(r => __net.calls.filter(c => c.route === r).map(c => c.body), TRAVEL_SYNC);
+const watchMerged = page => page.evaluate(() => {
+    window.__merged = 0;
+    window.addEventListener('acquacotta-travel-merged', () => { window.__merged++; });
+});
+
+test('a travel push sends its cursor and stores the merged trips the server returns', async ({ page }) => {
+    await watchMerged(page);
+    const trip = await saveTrip(page, { name: 'London' });
+    const fromAgent = { id: '11111111-1111-4111-8111-111111111111', name: 'Added by an agent', status: 'planned', items: [] };
+    await page.evaluate((r, merged) => __net.respond(r, 200, {
+        status: 'ok',
+        trips: merged,
+        history: [{ id: 'h1', hash: 'a', prev: '', trip_id: merged[0].id, action: 'create', changes: [] }],
+    }), TRAVEL_SYNC, [{ ...trip, room: '707' }, fromAgent]);
+    await fireTravelPush(page);
+
+    const [body] = await travelPushes(page);
+    assert.equal(body.base, null, 'nothing pulled yet');
+    assert.equal(typeof body.writer, 'string');
+    const stored = await page.evaluate(async () => (await Storage.getTrips()).map(t => [t.name, t.room || '']).sort());
+    assert.deepEqual(stored, [['Added by an agent', ''], ['London', '707']]);
+    assert.equal(await page.evaluate(() => Storage._travelSyncPending), false);
+    assert.equal(await page.evaluate(() => window.__merged), 1, 'the page is told to redraw');
+});
+
+test('the next travel push names the newest history entry it holds', async ({ page }) => {
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate((r, t) => __net.respond(r, 200, {
+        status: 'ok', trips: [t],
+        history: [
+            { id: 'h1', hash: 'a', prev: '', trip_id: t.id, action: 'create', changes: [] },
+            { id: 'h2', hash: 'b', prev: 'a', trip_id: t.id, action: 'update', changes: [] },
+        ],
+    }), TRAVEL_SYNC, trip);
+    await fireTravelPush(page);
+    await saveTrip(page, { ...trip, room: '708' });
+    await fireTravelPush(page);
+    const pushes = await travelPushes(page);
+    assert.equal(pushes[1].base, 'h2');
+    assert.equal(pushes[1].writer, pushes[0].writer, 'one tab, one writer id');
+});
+
+test('an unchanged merge does not ask the page to redraw', async ({ page }) => {
+    await watchMerged(page);
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate((r, t) => __net.respond(r, 200, { status: 'ok', trips: [t], history: [] }), TRAVEL_SYNC, trip);
+    await fireTravelPush(page);
+    assert.equal(await page.evaluate(() => window.__merged), 0);
+});
+
+test('an edit during a travel push keeps the local copy for the next push', async ({ page }) => {
+    await watchMerged(page);
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate(r => __net.hold(r), TRAVEL_SYNC);
+    const timers = await page.evaluate(() => __timers.list());
+    await page.evaluate(id => { window.__push = __timers.fire(id); }, timers[0].id);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, TRAVEL_SYNC);
+    await saveTrip(page, { ...trip, room: '709' });
+    await page.evaluate((r, t) => {
+        __net.respond(r, 200, { status: 'ok', trips: [{ ...t, room: 'from server' }], history: [] });
+        __net.release(r);
+        return window.__push;
+    }, TRAVEL_SYNC, trip);
+
+    const room = await page.evaluate(async id => (await Storage.getTrip(id)).room, trip.id);
+    assert.equal(room, '709', 'the newer local edit is not overwritten');
+    assert.equal(await page.evaluate(() => Storage._travelSyncPending), true);
+    const pending = await page.evaluate(async () => (await Storage.getTravelHistory()).filter(e => e.pending).length);
+    assert.ok(pending >= 2, 'the local entries wait for the next push');
+    assert.equal(await page.evaluate(() => window.__merged), 0);
+});
+
 test('a report counts days in the timezone it is given', async ({ page }) => {
     await page.emulateTimezone('Asia/Tokyo');
     const report = await page.evaluate(async () => {

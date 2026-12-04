@@ -33,6 +33,7 @@ import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import requests
@@ -648,12 +649,28 @@ def save_trips(drive_service, folder_id, trips, source, reverts=None):
     return _write(drive_service, folder_id, lambda _stored, _history: (trips, None), source, reverts)[1]
 
 
-def sync_from_web(drive_service, folder_id, trips, base, writer):
+def sync_from_web(
+    drive_service: Any, folder_id: str, trips: list[dict], base: str | None, writer: str | None
+) -> dict[str, list[dict]]:
     """A browser's whole trips list, laid over the stored trips (``rebase_trips``).
 
-    ``base`` is the id of the newest history entry the browser holds and ``writer``
-    its tab's id. Returns ``{"trips", "history"}`` after the write, so the browser
-    takes in what it had not seen.
+    Args:
+        drive_service: the user's Google Drive API client.
+        folder_id: the user's Acquacotta folder in that Drive.
+        trips: the browser's trips, each already passed through ``clean_trip``.
+        base: the id of the newest history entry the browser holds, or None
+            before its first pull. Anything but a string counts as None.
+        writer: the browser tab's id (at most 64 characters), recorded on the
+            entries this write makes; anything else counts as None.
+
+    Returns:
+        ``{"trips": [trip, ...], "history": [entry, ...]}`` as stored after the
+        write, so the browser takes in what it had not seen. A history entry is
+        ``{"id", "at", "source", "action", "trip_id", "trip_name", "changes",
+        "snapshot", "reverts", "prev", "hash"}`` plus ``"writer"`` on a web write.
+
+    Raises:
+        TimeoutError: another write to the same file held it past _LOCK_TIMEOUT_S.
     """
     base = base if isinstance(base, str) else None
     writer = writer if isinstance(writer, str) and len(writer) <= _MAX_WRITER else None
@@ -758,8 +775,26 @@ def _lay_over(stored, sent, touched):
     return trip
 
 
-def rebase_trips(stored, history, sent, base=None, writer=None):
+def rebase_trips(
+    stored: list[dict], history: list[dict], sent: list[dict], base: str | None = None, writer: str | None = None
+) -> list[dict]:
     """The browser's trips ``sent`` laid over the ``stored`` ones.
+
+    Args:
+        stored: the trips as stored now (clean trip dicts: ``id``, fields and an
+            ``items`` list of clean rows).
+        history: the stored history entries, oldest first; each carries
+            ``id``, ``trip_id``, ``action`` (create, update or delete), ``changes``
+            (``{"path", "before", "after"}`` dicts for an update) and, for a web
+            write, ``writer``.
+        sent: the browser's whole trips list (clean trip dicts).
+        base: the id of the newest entry the browser holds; None means it has
+            seen none of them.
+        writer: the browser tab's id; entries it wrote never count as unseen.
+
+    Returns:
+        The trips to store: a new list of trip dicts.
+
 
     A full list from a browser is built on what it last pulled (``base``), so a
     change made since by MCP (or another tab) is missing from it. Taken as it is,

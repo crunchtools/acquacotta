@@ -2298,7 +2298,7 @@
                     this._lastTravelSignature = this._travelSignature(merged);
                     this._travelSyncPending = false;
                     if (this._travelSignature(trips) !== this._lastTravelSignature) {
-                        global.dispatchEvent(new CustomEvent('acquacotta-travel-merged'));
+                        window.dispatchEvent(new CustomEvent('acquacotta-travel-merged'));
                     }
                 }
                 this._travelSyncFailures = 0;
