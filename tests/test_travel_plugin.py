@@ -421,3 +421,50 @@ def test_sample_file_is_off_unless_set(tmp_path, monkeypatch):
     sample.write_text("{not json")
     with pytest.raises(ValueError):
         tp.read_sample()
+
+
+class TestRates:
+    ECB = (
+        "<gesmes:Envelope><Cube><Cube time='2026-12-03'>"
+        "<Cube currency='USD' rate='1.0805'/><Cube currency='CHF' rate='0.9412'/>"
+        "</Cube></Cube></gesmes:Envelope>"
+    )
+
+    def test_parse_ecb_rates(self):
+        assert tp.parse_ecb_rates(self.ECB) == {
+            "date": "2026-12-03",
+            "rates": {"EUR": 1.0, "USD": 1.0805, "CHF": 0.9412},
+        }
+        with pytest.raises(ValueError):
+            tp.parse_ecb_rates("<html>maintenance</html>")
+
+    def test_ecb_rates_are_cached(self, monkeypatch):
+        monkeypatch.setattr(tp, "_rates_cache", {})
+        calls = []
+
+        class Resp:
+            text = self.ECB
+
+            def raise_for_status(self):
+                pass
+
+        def get(url, timeout):
+            calls.append(url)
+            return Resp()
+
+        assert tp.ecb_rates(get)["rates"]["USD"] == 1.0805
+        tp.ecb_rates(get)
+        assert len(calls) == 1
+
+    def test_trip_rates_are_validated_and_not_history(self):
+        trip = _trip(
+            rates={"date": "2026-12-03", "fetched_at": "2026-12-03T10:00:00Z", "rates": {"EUR": 1, "USD": 1.08}}
+        )
+        clean = tp.clean_trip(trip)
+        assert clean["rates"]["rates"] == {"EUR": 1.0, "USD": 1.08}
+        later = {**clean, "rates": {**clean["rates"], "rates": {"EUR": 1.0, "USD": 1.09}}}
+        assert tp.diff_trips([clean], [later]) == []
+        with pytest.raises(ValueError):
+            tp.clean_trip(_trip(rates={"rates": {"usd": 1}}))
+        with pytest.raises(ValueError):
+            tp.clean_trip(_trip(rates={"rates": {"USD": -1}}))

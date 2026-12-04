@@ -28,6 +28,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
+import requests
+
 import deep_links
 import plugin_common
 
@@ -116,7 +118,7 @@ _ITEM_FIELDS = (
     "currency",
 )
 # Fields a diff ignores: bookkeeping, not something the user changed.
-_UNTRACKED = ("updated_at", "created_at")
+_UNTRACKED = ("updated_at", "created_at", "rates")  # rates refresh on their own (see ecb_rates)
 
 _UUID_RE = re.compile(r"\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
 _DATE_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
@@ -282,6 +284,7 @@ def clean_trip(trip):
         "end_date": _clean_date(trip.get("end_date"), "end_date"),
         "on_family_calendar": bool(trip.get("on_family_calendar", True)),
         "trip_map": _clean_url(trip.get("trip_map"), "trip_map"),
+        "rates": _clean_rates(trip.get("rates")),
         "items": [clean_item(i) for i in items],
         "created_at": _clean_text(trip.get("created_at"), "created_at") or None,
         "updated_at": _clean_text(trip.get("updated_at"), "updated_at") or None,
@@ -294,6 +297,68 @@ def clean_trip(trip):
     if len({i["id"] for i in clean["items"]}) != len(clean["items"]):
         raise ValueError("itinerary item ids must be unique")
     return clean
+
+
+# Exchange rates
+#
+# A trip keeps the rates it last fetched, so its costs total in one currency
+# offline, and a trip that is over keeps the rates of its time. They come from
+# the European Central Bank's daily reference rates (EUR-based, working days,
+# about 30 currencies, no key); the server fetches them so the browser talks to
+# nobody else, and holds them a few hours.
+
+ECB_RATES_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+_RATES_TTL = timedelta(hours=6)
+_RATES_TIMEOUT_S = 10
+_MAX_RATES = 60
+_ECB_TIME_RE = re.compile(r"time=['\"](\d{4}-\d{2}-\d{2})['\"]")
+_ECB_RATE_RE = re.compile(r"currency=['\"]([A-Z]{3})['\"]\s+rate=['\"]([0-9.]+)['\"]")
+_rates_cache: dict = {}
+
+
+def parse_ecb_rates(xml):
+    """``{"date", "rates"}`` from the ECB daily file, EUR included at 1. Read with
+    two patterns rather than an XML parser: the file is flat and only these
+    attributes matter. Raises ValueError if it holds no rates."""
+    when = _ECB_TIME_RE.search(xml)
+    rates = {code: float(rate) for code, rate in _ECB_RATE_RE.findall(xml)}
+    if not when or not rates:
+        raise ValueError("no exchange rates in the ECB response")
+    return {"date": when.group(1), "rates": {"EUR": 1.0, **rates}}
+
+
+def ecb_rates(get=requests.get):
+    """Today's reference rates, cached for _RATES_TTL. Raises ValueError (or a
+    requests error) when they can't be had and nothing is cached."""
+    now = datetime.now(timezone.utc)
+    if _rates_cache.get("at") and now - _rates_cache["at"] < _RATES_TTL:
+        return _rates_cache["value"]
+    resp = get(ECB_RATES_URL, timeout=_RATES_TIMEOUT_S)
+    resp.raise_for_status()
+    value = parse_ecb_rates(resp.text)
+    _rates_cache.update(at=now, value=value)
+    return value
+
+
+def _clean_rates(value):
+    """A trip's cached rates: ``{"date", "fetched_at", "rates": {CODE: rate}}`` or None."""
+    if value in (None, ""):
+        return None
+    rates = value.get("rates") if isinstance(value, dict) else None
+    if not isinstance(rates, dict) or not rates or len(rates) > _MAX_RATES:
+        raise ValueError("rates must hold a rates map")
+    clean = {}
+    for code, rate in rates.items():
+        if not isinstance(code, str) or not _CURRENCY_RE.match(code):
+            raise ValueError("rates are keyed by ISO 4217 codes")
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate <= 0:
+            raise ValueError("each rate must be a positive number")
+        clean[code] = float(rate)
+    return {
+        "date": _clean_date(value.get("date"), "rates date"),
+        "fetched_at": _clean_text(value.get("fetched_at"), "rates fetched_at") or None,
+        "rates": clean,
+    }
 
 
 SAMPLE_ENV = "TRAVEL_SAMPLE_FILE"
@@ -1081,7 +1146,8 @@ def register_mcp_tools(mcp, require_ctx):
             status: Idea, Booked, Paid or Cancelled.
             city, country: Where.
             time: Local time as HH:MM (24-hour), or "".
-            map: The place to look up on a map (an airport code, a venue) or a link.
+            map: The Location column: a place to look up on a map (an airport code,
+                a venue), or [place](https://...) to link it somewhere of its own.
             reservation: Provider, booking detail and confirmation number.
             cost: Amount, a number, in currency (ISO 4217, default USD).
             description, notes: Free text.

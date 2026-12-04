@@ -460,7 +460,7 @@
      * @returns {Array<object>} - One entry per changed field, added or removed row
      */
     function diffTrip(before, after) {
-        var skip = { created_at: 1, updated_at: 1, items: 1 };
+        var skip = { created_at: 1, updated_at: 1, items: 1, rates: 1 };  // rates refresh on their own
         var same = function(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); };
         var changes = [];
         var fields = Object.keys(Object.assign({}, before, after)).filter(function(f) { return !skip[f]; }).sort();
@@ -651,6 +651,25 @@
     }
 
     /**
+     * Per-currency totals as one amount in `home`, through EUR-based rates (the
+     * ECB's: units of each currency per euro). Null when a currency has no rate.
+     *
+     * @param {object} totals - { USD: 1470, EUR: 580 }
+     * @param {object|null} rates - { EUR: 1, USD: 1.08, ... }
+     * @param {string} home
+     * @returns {number|null}
+     */
+    function convertTotals(totals, rates, home) {
+        if (!rates || !rates[home]) return null;
+        var sum = 0;
+        for (var code in totals) {
+            if (!rates[code]) return null;
+            sum += totals[code] / rates[code] * rates[home];
+        }
+        return Math.round(sum * 100) / 100;
+    }
+
+    /**
      * A cost typed as free text: "580", "€580", "1,470.00", "580 EUR", "12,50 €".
      * A symbol or ISO code sets the currency, else it stays `currency`.
      *
@@ -830,6 +849,7 @@
         formatTripDates: formatTripDates,
         tripTotals: tripTotals,
         parseTravelCost: parseTravelCost,
+        convertTotals: convertTotals,
         splitTravelLink: splitTravelLink,
         joinTravelLink: joinTravelLink,
         parseTravelDate: parseTravelDate,

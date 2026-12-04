@@ -717,6 +717,16 @@ describe('splitTravelLink and joinTravelLink', function() {
     });
 });
 
+describe('convertTotals', function() {
+    it('should total every currency in the home one through euro rates', function() {
+        var rates = { EUR: 1, USD: 1.1, CHF: 0.95 };
+        expect(utils.convertTotals({ USD: 1470, EUR: 580 }, rates, 'USD')).toBe(2108);
+        expect(utils.convertTotals({ CHF: 95 }, rates, 'USD')).toBe(110);
+        expect(utils.convertTotals({ GBP: 10 }, rates, 'USD')).toBe(null);
+        expect(utils.convertTotals({ USD: 1 }, null, 'USD')).toBe(null);
+    });
+});
+
 describe('parseTravelCost', function() {
     it('should read amounts with symbols, codes and either separator', function() {
         expect(utils.parseTravelCost('580', 'USD')).toEqual({ cost: 580, currency: 'USD' });

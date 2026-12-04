@@ -9195,7 +9195,7 @@
             hotel_address: 'Hotel address', hotel_confirmation: 'Hotel confirmation', airport: 'Airport',
             parking: 'Parking', flight: 'Flight', rental_car: 'Rental car', purpose: 'Purpose', notes: 'Notes',
             on_family_calendar: 'Family calendar', date: 'Date', time: 'Time', event: 'Event', city: 'City',
-            country: 'Country', map: 'Map', reservation: 'Reservation', cost: 'Cost', description: 'Description',
+            country: 'Country', map: 'Location', reservation: 'Reservation', cost: 'Cost', description: 'Description',
             type: 'Type', step: 'Step', currency: 'Currency'
         };
 
@@ -9221,6 +9221,45 @@
         // "$1,470.00 · €580.00": a trip's costs, one sum per currency
         function travelTotals(t) {
             return Object.entries(AcquacottaUtils.tripTotals(t)).map(([c, n]) => travelMoney(n, c)).join(' · ');
+        }
+
+        // Costs in other currencies are totalled in this one, at the trip's rates.
+        const TRAVEL_HOME_CURRENCY = 'USD';
+        const TRAVEL_RATES_MAX_AGE_MS = 12 * 3600 * 1000;
+
+        // "Total ≈ $2,108.00 ($1,470.00 + €580.00) · ECB rates of Dec 3": with a
+        // foreign cost and rates for it; else the per-currency sums.
+        function travelTotalLabel(t) {
+            const totals = AcquacottaUtils.tripTotals(t);
+            const parts = travelTotals(t);
+            if (!parts) return '';
+            const foreign = Object.keys(totals).some(c => c !== TRAVEL_HOME_CURRENCY);
+            const sum = foreign ? AcquacottaUtils.convertTotals(totals, t.rates?.rates, TRAVEL_HOME_CURRENCY) : null;
+            if (sum === null) return `Total ${parts}`;
+            const asOf = t.rates.date ? ` · ECB rates of ${AcquacottaUtils.formatTripDates(t.rates.date).replace(/, \d{4}$/, '')}` : '';
+            return `Total ≈ ${travelMoney(sum, TRAVEL_HOME_CURRENCY)} (${parts.replace(/ · /g, ' + ')})${asOf}`;
+        }
+
+        // A trip with foreign costs fetches rates when it has none, or while it is
+        // still ahead or under way and its rates are over 12 hours old. A trip
+        // that is over keeps the rates it has. Offline or failing, it keeps what it
+        // holds; the rates ride along with the trip (outside its history).
+        async function refreshTravelRates(t) {
+            const foreign = Object.keys(AcquacottaUtils.tripTotals(t)).some(c => c !== TRAVEL_HOME_CURRENCY);
+            const over = (t.end_date || t.start_date || '9999') < travelToday();
+            const age = t.rates?.fetched_at ? Date.now() - new Date(t.rates.fetched_at) : Infinity;
+            if (!foreign || !navigator.onLine || (t.rates && (over || age < TRAVEL_RATES_MAX_AGE_MS))) return;
+            try {
+                const res = await fetch('/api/travel/rates');
+                if (!res.ok) return;
+                const { date, rates } = await res.json();
+                const fresh = await Storage.getTrip(t.id);
+                if (!fresh) return;
+                await Storage.saveTrip({ ...fresh, rates: { date, rates, fetched_at: new Date().toISOString() } });
+                if (travelCurrentTripId === t.id) document.getElementById('travel-trip-total').textContent = travelTotalLabel({ ...fresh, rates: { date, rates } });
+            } catch (e) {
+                console.warn('Exchange rates unavailable; using the trip\'s own:', e.message);
+            }
         }
 
         function travelCountdown(t, today) {
@@ -9359,8 +9398,8 @@
             factsEl.innerHTML = TRAVEL_FACTS.map(([f, label]) => travelFactCell(t, f, label)).join('');
             factsEl.hidden = false;
 
-            const total = travelTotals(t);
-            document.getElementById('travel-trip-total').textContent = total ? `Total ${total}` : '';
+            document.getElementById('travel-trip-total').textContent = travelTotalLabel(t);
+            refreshTravelRates(t);
             document.getElementById('travel-itinerary').innerHTML = renderItinerary(t);
             await renderTripHistory(t.id);
         }
@@ -9404,7 +9443,7 @@
         const TRAVEL_COLUMNS = [
             ['city', 'Place', 'place', 6.4], ['date', 'Date', 'when', 3.3], ['day', 'Day', 'day', 3.5],
             ['type', 'Type', 'type', 5.5], ['step', 'Step', 'step', 6.2], ['status', 'Status', 'status', 5.2],
-            ['map', 'Map', 'line', 6],
+            ['map', 'Location', 'line', 6],
             ['reservation', 'Reservation', 'text', 6.8], ['cost', 'Cost', 'cost', 4.6],
             ['description', 'Description', 'text', null], ['notes', 'Notes', 'text', null]
         ];
@@ -9537,7 +9576,7 @@
                         ${field('cost', 'Cost', 'number')}
                         <label class="travel-card-field"><span>Currency</span><select data-item="${i.id}" data-field="currency" onchange="commitTravelInput(this)">
                             ${currencies.map(c => `<option ${c === i.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-                        ${field('map', 'Map (place or link)', 'text', true)}
+                        ${field('map', 'Location', 'text', true)}
                         ${field('notes', 'Notes', 'textarea', true)}
                     </div>
                     <div class="travel-card-done"><button class="secondary" onclick="closeTravelCard()">Done</button></div>

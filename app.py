@@ -1653,6 +1653,18 @@ def api_travel_sample():
     return jsonify({"trips": trips})
 
 
+@app.route("/api/travel/rates", methods=["GET"])
+def api_travel_rates():
+    """Today's ECB reference rates, ``{"date", "rates": {CODE: per EUR}}``. Public
+    data, no login; the server caches them, so this never fans out. 502 when the
+    ECB can't be reached: the browser keeps using the rates its trips hold."""
+    try:
+        return jsonify(travel_plugin.ecb_rates())
+    except (requests.RequestException, ValueError) as exc:
+        app.logger.warning("ECB rates unavailable: %s", _log_safe(exc))
+        return jsonify({"error": "Exchange rates unavailable"}), HTTPStatus.BAD_GATEWAY
+
+
 @app.route("/api/travel/calendar.ics", methods=["POST"])
 def api_travel_calendar():
     """Format the posted ``{"trips": [...]}`` as an iCalendar file.
