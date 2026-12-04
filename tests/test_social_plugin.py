@@ -1245,13 +1245,20 @@ class TestSocialEndpoints:
         client.post("/api/social/schedule", json={"posts": posts})
         assert seen["mode"] == "schedule" and seen["date"] is None and seen["image_url"] is None
 
-    def test_upstream_failure_is_502(self, client, logged_in, http):
+    def test_upstream_failure_is_424(self, client, logged_in, http):
         http.handler = lambda m, u, k: FakeResp(503, text="down")
         resp = client.post(
             "/api/social/schedule",
             json={"mode": "now", "posts": [{"integration_id": "x1", "identifier": "x", "text": "hi"}]},
         )
-        assert resp.status_code == 502
+        assert resp.status_code == 424
+
+    def test_rejected_key_reaches_the_page(self, client, logged_in, http):
+        # Not a 502, which Cloudflare replaces with its own body: the page shows this message.
+        http.handler = lambda m, u, k: FakeResp(401, text='{"msg":"Invalid API key"}')
+        resp = client.get("/api/social/integrations")
+        assert resp.status_code == 424
+        assert resp.get_json() == {"error": "Postiz rejected the API key"}
 
     def test_social_registered_as_extension_with_tab(self, client):
         data = json.loads(client.get("/api/plugins").data)

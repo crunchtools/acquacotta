@@ -831,12 +831,12 @@ class TestAssistantChatRoute:
         assert client.post("/api/assistant/chat", json={"question": ""}).status_code == 400
         assert client.post("/api/assistant/chat", json=["not", "an", "object"]).status_code == 400
 
-    def test_gemini_error_is_502(self, client, fakes, monkeypatch):
+    def test_gemini_error_is_424(self, client, fakes, monkeypatch):
         def boom(*_a, **_k):
             raise social_plugin.SocialError("Gemini down")
 
         monkeypatch.setattr(social_plugin, "gemini_generate", boom)
-        assert client.post("/api/assistant/chat", json={"question": "hi"}).status_code == 502
+        assert client.post("/api/assistant/chat", json={"question": "hi"}).status_code == 424
 
     def test_storage_error_is_500(self, client, fakes, monkeypatch):
         def boom(_s, _f, _d):
