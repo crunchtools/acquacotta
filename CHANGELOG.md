@@ -12,7 +12,9 @@ All notable changes to this project are documented here. The format follows
   To-do Travel list. Trips carry dates, hotel and room, airport parking, flight and rental
   car, plus an itinerary typed after schema.org's reservations (Flight, Train, Bus, Boat,
   Car, Taxi, Lodging, Food, Activity, each with its steps), with status and per-currency
-  costs, edited in place and reordered by dragging. Each
+  costs, edited in place and reordered by dragging. There are no dialogs: + Trip opens a
+  new trip with its name ready to type, and the name, dates, destination, status and
+  family-calendar toggle all edit in the trip's header. Each
   trip card shows its room and parking, editable in place. Foreign costs total in USD at
   ECB rates each trip keeps, so totals work offline. It works offline and on a phone,
   has a server-written, hash-chained change history no client can rewrite, downloads an

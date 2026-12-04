@@ -735,49 +735,6 @@
     }
 
     /**
-     * Rows copied out of a spreadsheet (tab-separated, as Google Sheets copies
-     * them) as itinerary rows. A header row is recognised by its column names
-     * (Country, City, Date, Event, Map, Reservation, Cost, Description, Notes) and
-     * sets the column order; without one that order is assumed. Dates may be
-     * MM/DD/YYYY or YYYY-MM-DD, costs like $1,470.00. A Total row and rows with
-     * neither a date nor a description are skipped.
-     *
-     * @param {string} text - The pasted text
-     * @returns {Array<object>} - Rows without ids
-     */
-    function parseItineraryPaste(text) {
-        var columns = ['country', 'city', 'date', 'event', 'map', 'reservation', 'cost', 'description', 'notes'];
-        var events = Object.keys(LEGACY_EVENTS);
-        var lines = text.replace(/\r/g, '').split('\n').filter(function(l) { return l.trim(); });
-        var rows = [];
-        lines.forEach(function(line) {
-            var cells = line.split('\t').map(function(c) { return c.trim(); });
-            var lower = cells.map(function(c) { return c.toLowerCase(); });
-            if ((lower.indexOf('event') >= 0 || lower.indexOf('type') >= 0) && lower.indexOf('date') >= 0) { columns = lower; return; }
-            var row = {};
-            columns.forEach(function(name, n) { row[name] = cells[n] || ''; });
-            if (/^total$/i.test(row.reservation) || /^total$/i.test(row.map)) return;
-            var us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(row.date);
-            var date = us ? us[3] + '-' + us[1].padStart(2, '0') + '-' + us[2].padStart(2, '0')
-                : (/^\d{4}-\d{2}-\d{2}$/.test(row.date) ? row.date : null);
-            if (!date && !row.description) return;
-            var pick = function(list, v) { return list.filter(function(e) { return e.toLowerCase() === (v || '').toLowerCase(); })[0]; };
-            var cost = (row.cost || '').replace(/[^0-9.\-]/g, '');
-            var fields = {
-                date: date, time: row.time || '', country: row.country || '', city: row.city || '',
-                map: row.map || '', reservation: row.reservation || '',
-                cost: cost === '' ? null : Number(cost), currency: /€|eur/i.test(row.cost || '') ? 'EUR' : 'USD',
-                description: row.description || '', notes: row.notes || ''
-            };
-            var type = pick(TRAVEL_TYPES, row.type);
-            if (type) Object.assign(fields, { type: type, step: pick(TRAVEL_STEPS[type], row.step) || '', status: pick(TRAVEL_STATUSES, row.status) });
-            else fields.event = pick(events, row.event) || 'Activity';
-            rows.push(normalizeTravelItem(fields));
-        });
-        return rows;
-    }
-
-    /**
      * A trip's dates as one short label. A shared year (and month) is written once,
      * so "Apr 22 – 25" ends with the year once; a trip over New Year names both
      * years. "" with no start date.
@@ -845,7 +802,6 @@
         diffTrip: diffTrip,
         insertInDateOrder: insertInDateOrder,
         revertTrip: revertTrip,
-        parseItineraryPaste: parseItineraryPaste,
         formatTripDates: formatTripDates,
         tripTotals: tripTotals,
         parseTravelCost: parseTravelCost,

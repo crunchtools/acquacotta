@@ -626,37 +626,6 @@ describe('travel undo and order', function() {
     });
 });
 
-describe('parseItineraryPaste', function() {
-    it('should read rows copied from the trip sheet, skipping the Total row', function() {
-        var text = 'Country\tCity\tDate\tEvent\tMap\tReservation\tCost\tDescription\tNotes\n' +
-            'Switzerland\tGeneva\t01/25/2027\tArrive\tGVA\t\t\tArrive in Geneva\t\n' +
-            '\t\t1/28/2027\tactivity\tDoubleTree Brussels\tRegistration required\t$1,000.50\tCentOS Connect day 1\thttps://connect.centos.org/\n' +
-            '\t\t\t\t\tTotal\t$1,470.00\t\tEUR-ish rough est\n';
-        var rows = utils.parseItineraryPaste(text);
-        expect(rows.length).toBe(2);
-        expect(rows[0].date).toBe('2027-01-25');
-        expect(rows[0].map).toBe('GVA');
-        expect(rows[1].date).toBe('2027-01-28');
-        expect(rows[0].type + '/' + rows[0].step).toBe('Flight/Arrive');
-        expect(rows[1].type).toBe('Activity');
-        expect('event' in rows[1]).toBe(false);
-        expect(rows[1].cost).toBe(1000.5);
-    });
-
-    it('should assume the sheet column order without a header', function() {
-        var rows = utils.parseItineraryPaste('USA\tCleveland\t01/24/2027\tDepart\t\tFlight: TBD\t\tOvernight flight\t');
-        expect(rows[0].city).toBe('Cleveland');
-        expect(rows[0].reservation).toBe('Flight: TBD');
-        expect(rows[0].cost).toBe(null);
-        expect(rows[0].status).toBe('Idea');
-    });
-
-    it('should read the new Type and Step columns', function() {
-        var rows = utils.parseItineraryPaste('Date\tType\tStep\tStatus\tCost\tDescription\n2027-01-27\ttrain\tdepart\tPaid\t€80\tTGV');
-        expect([rows[0].type, rows[0].step, rows[0].status, rows[0].currency]).toEqual(['Train', 'Depart', 'Paid', 'EUR']);
-    });
-});
-
 describe('normalizeTravelItem', function() {
     var tss = function(r) { return [r.type, r.step, r.status].join('/'); };
 
