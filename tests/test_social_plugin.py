@@ -855,6 +855,8 @@ class TestPWAAssets:
         assert manifest["share_target"] == {
             "action": "/share",
             "method": "GET",
+            # Chrome warns in the console without it, though a GET ignores it
+            "enctype": "application/x-www-form-urlencoded",
             "params": {"title": "title", "text": "text", "url": "url"},
         }
         sizes = {i["sizes"] for i in manifest["icons"]}

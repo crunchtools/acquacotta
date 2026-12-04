@@ -314,6 +314,9 @@ _MAX_RATES = 60
 _ECB_TIME_RE = re.compile(r"time=['\"](\d{4}-\d{2}-\d{2})['\"]")
 _ECB_RATE_RE = re.compile(r"currency=['\"]([A-Z]{3})['\"]\s+rate=['\"]([0-9.]+)['\"]")
 _rates_cache: dict = {}
+# A dev server that can't reach the ECB names a file of fixed rates here
+# (``{"date", "rates"}``); they are labelled sample rates wherever they show.
+RATES_ENV = "TRAVEL_RATES_FILE"
 
 
 def parse_ecb_rates(xml):
@@ -330,6 +333,13 @@ def parse_ecb_rates(xml):
 def ecb_rates(get=requests.get):
     """Today's reference rates, cached for _RATES_TTL. Raises ValueError (or a
     requests error) when they can't be had and nothing is cached."""
+    path = os.environ.get(RATES_ENV, "").strip()
+    if path:
+        try:
+            value = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"{RATES_ENV} is not a readable JSON file") from exc
+        return {"date": value.get("date"), "rates": value.get("rates"), "source": "sample"}
     now = datetime.now(timezone.utc)
     if _rates_cache.get("at") and now - _rates_cache["at"] < _RATES_TTL:
         return _rates_cache["value"]
@@ -341,7 +351,8 @@ def ecb_rates(get=requests.get):
 
 
 def _clean_rates(value):
-    """A trip's cached rates: ``{"date", "fetched_at", "rates": {CODE: rate}}`` or None."""
+    """A trip's cached rates: ``{"date", "fetched_at", "source", "rates": {CODE: rate}}``
+    or None. source is "ecb", or "sample" for a dev server's fixed rates."""
     if value in (None, ""):
         return None
     rates = value.get("rates") if isinstance(value, dict) else None
@@ -357,6 +368,7 @@ def _clean_rates(value):
     return {
         "date": _clean_date(value.get("date"), "rates date"),
         "fetched_at": _clean_text(value.get("fetched_at"), "rates fetched_at") or None,
+        "source": _clean_choice(value.get("source"), ("ecb", "sample"), "rates source", "ecb"),
         "rates": clean,
     }
 

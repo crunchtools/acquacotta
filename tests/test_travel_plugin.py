@@ -456,6 +456,12 @@ class TestRates:
         tp.ecb_rates(get)
         assert len(calls) == 1
 
+    def test_dev_rates_file_is_labelled_sample(self, monkeypatch, tmp_path):
+        path = tmp_path / "rates.json"
+        path.write_text(json.dumps({"date": "2026-12-03", "rates": {"EUR": 1, "USD": 1.05}}))
+        monkeypatch.setenv(tp.RATES_ENV, str(path))
+        assert tp.ecb_rates(get=None) == {"date": "2026-12-03", "rates": {"EUR": 1, "USD": 1.05}, "source": "sample"}
+
     def test_trip_rates_are_validated_and_not_history(self):
         trip = _trip(
             rates={"date": "2026-12-03", "fetched_at": "2026-12-03T10:00:00Z", "rates": {"EUR": 1, "USD": 1.08}}

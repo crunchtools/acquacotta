@@ -9244,7 +9244,8 @@
             const foreign = Object.keys(totals).some(c => c !== TRAVEL_HOME_CURRENCY);
             const sum = foreign ? AcquacottaUtils.convertTotals(totals, t.rates?.rates, TRAVEL_HOME_CURRENCY) : null;
             if (sum === null) return { sum: parts, detail: '' };
-            const asOf = t.rates.date ? ` at ECB rates of ${AcquacottaUtils.formatTripDates(t.rates.date).replace(/, \d{4}$/, '')}` : '';
+            const source = t.rates.source === 'sample' ? 'sample' : 'ECB';
+            const asOf = t.rates.date ? ` at ${source} rates of ${AcquacottaUtils.formatTripDates(t.rates.date).replace(/, \d{4}$/, '')}` : '';
             return { sum: `≈ ${travelMoney(sum, TRAVEL_HOME_CURRENCY)}`, detail: parts.replace(/ · /g, ' + ') + asOf };
         }
 
@@ -9260,11 +9261,11 @@
             if (Date.now() - travelRatesFailedAt < TRAVEL_RATES_RETRY_MS) return;
             try {
                 const res = await fetch('/api/travel/rates');
-                const { date, rates } = res.ok ? await res.json() : {};
+                const { date, rates, source } = res.ok ? await res.json() : {};
                 if (!rates) { travelRatesFailedAt = Date.now(); return; }
                 const fresh = await Storage.getTrip(t.id);
                 if (!fresh) return;
-                await Storage.saveTrip({ ...fresh, rates: { date, rates, fetched_at: new Date().toISOString() } });
+                await Storage.saveTrip({ ...fresh, rates: { date, rates, source: source || 'ecb', fetched_at: new Date().toISOString() } });
                 if (travelCurrentTripId === t.id) renderTripDetail();
             } catch (e) {
                 travelRatesFailedAt = Date.now();

@@ -1655,7 +1655,8 @@ def api_travel_sample():
 
 @app.route("/api/travel/rates", methods=["GET"])
 def api_travel_rates():
-    """Today's ECB reference rates, ``{"date", "rates": {CODE: per EUR}}``. Public
+    """Today's ECB reference rates, ``{"date", "rates": {CODE: per EUR}}`` (with
+    ``"source": "sample"`` from a dev server's TRAVEL_RATES_FILE). Public
     data, no login; the server caches them, so this never fans out. When the ECB
     can't be reached both are null: not an error for the browser, which keeps
     using the rates its trips hold (and so logs nothing in the console)."""
