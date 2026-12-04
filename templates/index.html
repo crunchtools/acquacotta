@@ -9383,13 +9383,13 @@
         // takes that day's date. Every cell edits in place: the chips are pickers,
         // other cells open an editor floating over the cell (see openTravelEditor),
         // so nothing in the table moves. On a phone a card opens its fields.
-        // Table columns: field, header, kind of editor, width (rem). Description
+        // Table columns, Place first as in the sheet: field, header, kind of editor, width (rem). Description
         // and Notes have none: they share what is left. Date carries the time
         // under it and Place the country under the city, each edited as a pair.
         const TRAVEL_COLUMNS = [
-            ['date', 'Date', 'when', 3.3], ['day', 'Day', 'day', 3.5],
+            ['city', 'Place', 'place', 6.4], ['date', 'Date', 'when', 3.3], ['day', 'Day', 'day', 3.5],
             ['type', 'Type', 'type', 5.5], ['step', 'Step', 'step', 6.2], ['status', 'Status', 'status', 5.2],
-            ['city', 'Place', 'place', 6.4], ['map', 'Map', 'line', 6],
+            ['map', 'Map', 'line', 6],
             ['reservation', 'Reservation', 'text', 6.8], ['cost', 'Cost', 'cost', 4.6],
             ['description', 'Description', 'text', null], ['notes', 'Notes', 'text', null]
         ];
