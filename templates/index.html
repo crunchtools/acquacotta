@@ -9891,10 +9891,12 @@
             document.getElementById('travel-sample-btn').hidden = !travelSample?.length;
         }
 
+        // Loading again resets the sample trips to the file, so a sample an agent
+        // has since filled in arrives on a device that loaded the older one.
         async function loadTravelSample() {
-            for (const trip of travelSample || []) {
-                if (!(await Storage.getTrip(trip.id))) await Storage.saveTrip(trip);
-            }
+            travelSample = undefined;
+            await checkTravelSample();
+            for (const trip of travelSample || []) await Storage.saveTrip(trip);
             selectTravelFilter('all');
         }
 
