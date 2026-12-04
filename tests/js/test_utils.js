@@ -637,7 +637,9 @@ describe('parseItineraryPaste', function() {
         expect(rows[0].date).toBe('2027-01-25');
         expect(rows[0].map).toBe('GVA');
         expect(rows[1].date).toBe('2027-01-28');
-        expect(rows[1].event).toBe('Activity');
+        expect(rows[0].type + '/' + rows[0].step).toBe('Flight/Arrive');
+        expect(rows[1].type).toBe('Activity');
+        expect('event' in rows[1]).toBe(false);
         expect(rows[1].cost).toBe(1000.5);
     });
 
@@ -646,6 +648,45 @@ describe('parseItineraryPaste', function() {
         expect(rows[0].city).toBe('Cleveland');
         expect(rows[0].reservation).toBe('Flight: TBD');
         expect(rows[0].cost).toBe(null);
+        expect(rows[0].status).toBe('To book');
+    });
+
+    it('should read the new Type and Step columns', function() {
+        var rows = utils.parseItineraryPaste('Date\tType\tStep\tStatus\tCost\tDescription\n2027-01-27\ttrain\tdepart\tPaid\t€80\tTGV');
+        expect([rows[0].type, rows[0].step, rows[0].status, rows[0].currency]).toEqual(['Train', 'Depart', 'Paid', 'EUR']);
+    });
+});
+
+describe('normalizeTravelItem', function() {
+    var tss = function(r) { return [r.type, r.step, r.status].join('/'); };
+
+    it('should turn the old Event column into a type and step', function() {
+        var n = utils.normalizeTravelItem;
+        expect(tss(n({ event: 'Depart', reservation: 'Train/flight: TBD' }))).toBe('Flight/Depart/To book');
+        expect(n({ event: 'Arrive', description: 'Train to Brussels' }).type).toBe('Train');
+        expect(tss(n({ event: 'Check Out' }))).toBe('Lodging/Check Out/Booked');
+        expect(n({ event: 'Return Car' }).step).toBe('Drop Off');
+        expect('event' in n({ event: 'Activity' })).toBe(false);
+    });
+
+    it('should fill defaults and keep steps valid for the type', function() {
+        var row = utils.normalizeTravelItem({ type: 'Lodging' });
+        expect([row.step, row.status, row.currency, row.who, row.cost]).toEqual(['Check In', 'Idea', 'USD', [], null]);
+        expect(utils.normalizeTravelItem({ type: 'Food', step: 'Depart' }).step).toBe('');
+    });
+});
+
+describe('linkifyText', function() {
+    it('should link bare URLs and [label](url), escaping the rest', function() {
+        var html = utils.linkifyText('See [CentOS](https://connect.centos.org/) or https://fosdem.org. <b>');
+        expect(html).toContain('href="https://connect.centos.org/"');
+        expect(html).toContain('>CentOS</a>');
+        expect(html).toContain('href="https://fosdem.org"');
+        expect(html).toContain('&lt;b&gt;');
+    });
+
+    it('should never link anything but http(s)', function() {
+        expect(utils.linkifyText('[x](javascript:alert(1))').indexOf('<a')).toBe(-1);
     });
 });
 
@@ -663,10 +704,12 @@ describe('formatTripDates', function() {
     });
 });
 
-describe('tripTotal', function() {
-    it('should sum costs to the cent and skip blanks', function() {
-        expect(utils.tripTotal({ items: [{ cost: 100.1 }, { cost: null }, { cost: 20.2 }] })).toBe(120.3);
-        expect(utils.tripTotal({})).toBe(0);
+describe('tripTotals', function() {
+    it('should sum costs per currency to the cent, skipping blanks and cancelled rows', function() {
+        var items = [{ cost: 100.1 }, { cost: null }, { cost: 20.2, currency: 'USD' }, { cost: 80, currency: 'EUR' },
+            { cost: 999, status: 'Cancelled' }];
+        expect(utils.tripTotals({ items: items })).toEqual({ USD: 120.3, EUR: 80 });
+        expect(utils.tripTotals({})).toEqual({});
     });
 });
 

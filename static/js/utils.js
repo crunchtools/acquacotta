@@ -548,6 +548,78 @@
         return { trip: t };
     }
 
+    // Itinerary vocabulary, as travel_plugin.py has it: schema.org's reservation
+    // types, each booking's steps (its start and end rows), and the row chips.
+    var TRAVEL_TYPES = ['Flight', 'Train', 'Bus', 'Boat', 'Car', 'Taxi', 'Lodging', 'Food', 'Activity'];
+    var TRAVEL_STEPS = {
+        Flight: ['Depart', 'Arrive'], Train: ['Depart', 'Arrive'], Bus: ['Depart', 'Arrive'], Boat: ['Depart', 'Arrive'],
+        Car: ['Pick Up', 'Drop Off'], Taxi: ['Pick Up', 'Drop Off'], Lodging: ['Check In', 'Check Out'], Food: [], Activity: []
+    };
+    var TRAVEL_STATUSES = ['Idea', 'To book', 'Booked', 'Paid', 'Cancelled'];
+    var TRAVEL_PAYERS = ['Me', 'Corporate card', 'Reimbursable'];
+    var LEGACY_EVENTS = {
+        'Depart': [null, 'Depart'], 'Arrive': [null, 'Arrive'], 'Check In': ['Lodging', 'Check In'],
+        'Check Out': ['Lodging', 'Check Out'], 'Rent Car': ['Car', 'Pick Up'], 'Return Car': ['Car', 'Drop Off'],
+        'Activity': ['Activity', '']
+    };
+    var MODE_WORDS = [['flight', 'Flight'], ['train', 'Train'], ['bus', 'Bus'], ['ferry', 'Boat'], ['boat', 'Boat']];
+
+    /**
+     * An itinerary row in the current shape, as travel_plugin.clean_item leaves
+     * it: a row from the first spreadsheet (an Event, no type) gets its type, step
+     * and status, and missing fields their defaults. Not changed in place.
+     *
+     * @param {object} item
+     * @returns {object}
+     */
+    function normalizeTravelItem(item) {
+        var row = Object.assign({}, item);
+        if (!row.type && row.event && LEGACY_EVENTS[row.event]) {
+            var text = ((row.reservation || '') + ' ' + (row.description || '')).toLowerCase();
+            var mapped = LEGACY_EVENTS[row.event];
+            row.type = mapped[0] || (MODE_WORDS.filter(function(m) { return text.indexOf(m[0]) >= 0; })[0] || [0, 'Flight'])[1];
+            row.step = mapped[1];
+            row.status = row.status || (text.indexOf('tbd') >= 0 ? 'To book' : 'Booked');
+        }
+        delete row.event;
+        if (TRAVEL_TYPES.indexOf(row.type) < 0) row.type = 'Activity';
+        var steps = TRAVEL_STEPS[row.type];
+        if (steps.indexOf(row.step) < 0) row.step = steps[0] || '';
+        if (TRAVEL_STATUSES.indexOf(row.status) < 0) row.status = 'Idea';
+        if (TRAVEL_PAYERS.indexOf(row.paid_by) < 0) row.paid_by = '';
+        row.currency = /^[A-Z]{3}$/.test(row.currency || '') ? row.currency : 'USD';
+        ['who', 'tags'].forEach(function(f) { row[f] = Array.isArray(row[f]) ? row[f] : []; });
+        ['country', 'city', 'reservation', 'confirmation', 'description', 'notes', 'map', 'time'].forEach(function(f) {
+            if (typeof row[f] !== 'string') row[f] = '';
+        });
+        if (row.cost === undefined) row.cost = null;
+        if (row.date === undefined) row.date = null;
+        return row;
+    }
+
+    /**
+     * Text with links: [label](https://...) shows the label, a bare http(s) URL
+     * shows itself. Everything else is escaped; only http(s) is ever linked.
+     *
+     * @param {string} text
+     * @returns {string} - HTML
+     */
+    function linkifyText(text) {
+        var esc = function(v) {
+            return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        };
+        var link = function(url, label) {
+            return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">' + esc(label) + '</a>';
+        };
+        var out = '', re = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+[^\s<.,;:!?)\]])/g, last = 0, m;
+        text = text || '';
+        while ((m = re.exec(text))) {
+            out += esc(text.slice(last, m.index)) + (m[1] ? link(m[2], m[1]) : link(m[3], m[3]));
+            last = re.lastIndex;
+        }
+        return out + esc(text.slice(last));
+    }
+
     /**
      * Rows copied out of a spreadsheet (tab-separated, as Google Sheets copies
      * them) as itinerary rows. A header row is recognised by its column names
@@ -561,13 +633,13 @@
      */
     function parseItineraryPaste(text) {
         var columns = ['country', 'city', 'date', 'event', 'map', 'reservation', 'cost', 'description', 'notes'];
-        var events = ['Arrive', 'Depart', 'Check In', 'Check Out', 'Rent Car', 'Return Car', 'Activity'];
+        var events = Object.keys(LEGACY_EVENTS);
         var lines = text.replace(/\r/g, '').split('\n').filter(function(l) { return l.trim(); });
         var rows = [];
         lines.forEach(function(line) {
             var cells = line.split('\t').map(function(c) { return c.trim(); });
             var lower = cells.map(function(c) { return c.toLowerCase(); });
-            if (lower.indexOf('event') >= 0 && lower.indexOf('date') >= 0) { columns = lower; return; }
+            if ((lower.indexOf('event') >= 0 || lower.indexOf('type') >= 0) && lower.indexOf('date') >= 0) { columns = lower; return; }
             var row = {};
             columns.forEach(function(name, n) { row[name] = cells[n] || ''; });
             if (/^total$/i.test(row.reservation) || /^total$/i.test(row.map)) return;
@@ -575,13 +647,18 @@
             var date = us ? us[3] + '-' + us[1].padStart(2, '0') + '-' + us[2].padStart(2, '0')
                 : (/^\d{4}-\d{2}-\d{2}$/.test(row.date) ? row.date : null);
             if (!date && !row.description) return;
-            var event = events.filter(function(e) { return e.toLowerCase() === (row.event || '').toLowerCase(); })[0] || 'Activity';
-            var cost = row.cost.replace(/[^0-9.\-]/g, '');
-            rows.push({
-                date: date, time: '', event: event, country: row.country || '', city: row.city || '',
-                map: row.map || '', reservation: row.reservation || '', cost: cost === '' ? null : Number(cost),
+            var pick = function(list, v) { return list.filter(function(e) { return e.toLowerCase() === (v || '').toLowerCase(); })[0]; };
+            var cost = (row.cost || '').replace(/[^0-9.\-]/g, '');
+            var fields = {
+                date: date, time: row.time || '', country: row.country || '', city: row.city || '',
+                map: row.map || '', reservation: row.reservation || '', confirmation: row.confirmation || '',
+                cost: cost === '' ? null : Number(cost), currency: /€|eur/i.test(row.cost || '') ? 'EUR' : 'USD',
                 description: row.description || '', notes: row.notes || ''
-            });
+            };
+            var type = pick(TRAVEL_TYPES, row.type);
+            if (type) Object.assign(fields, { type: type, step: pick(TRAVEL_STEPS[type], row.step) || '', status: pick(TRAVEL_STATUSES, row.status) });
+            else fields.event = pick(events, row.event) || 'Activity';
+            rows.push(normalizeTravelItem(fields));
         });
         return rows;
     }
@@ -608,14 +685,20 @@
     }
 
     /**
-     * Sum of a trip's itinerary costs, rounded to cents.
+     * A trip's itinerary costs summed per currency, rounded to cents. Cancelled
+     * rows don't count.
      *
      * @param {object} trip
-     * @returns {number}
+     * @returns {object} - { USD: 1470, EUR: 580 }; {} with no costs
      */
-    function tripTotal(trip) {
-        var total = (trip.items || []).reduce(function(sum, i) { return sum + (Number(i.cost) || 0); }, 0);
-        return Math.round(total * 100) / 100;
+    function tripTotals(trip) {
+        var totals = {};
+        (trip.items || []).forEach(function(i) {
+            if (i.cost === null || i.cost === undefined || i.cost === '' || i.status === 'Cancelled') return;
+            var c = i.currency || 'USD';
+            totals[c] = Math.round(((totals[c] || 0) + Number(i.cost)) * 100) / 100;
+        });
+        return totals;
     }
 
     // Export functions
@@ -650,7 +733,13 @@
         revertTrip: revertTrip,
         parseItineraryPaste: parseItineraryPaste,
         formatTripDates: formatTripDates,
-        tripTotal: tripTotal
+        tripTotals: tripTotals,
+        normalizeTravelItem: normalizeTravelItem,
+        linkifyText: linkifyText,
+        TRAVEL_TYPES: TRAVEL_TYPES,
+        TRAVEL_STEPS: TRAVEL_STEPS,
+        TRAVEL_STATUSES: TRAVEL_STATUSES,
+        TRAVEL_PAYERS: TRAVEL_PAYERS
     };
 
     // Browser global

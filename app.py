@@ -588,7 +588,8 @@ def web_manifest():
 
 @app.route("/sw.js")
 def service_worker():
-    """The pass-through service worker. Never cached, so a deploy is picked up at once."""
+    """The service worker (network first, the shell kept for offline). Never cached
+    itself, so a new worker is picked up at once."""
     resp = send_from_directory(STATIC_DIR / "js", "sw.js", mimetype="text/javascript")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     resp.headers["Service-Worker-Allowed"] = "/"

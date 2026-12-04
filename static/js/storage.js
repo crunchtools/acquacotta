@@ -2150,21 +2150,27 @@
         // crypto.randomUUID() needs a secure context; a LAN dev URL is plain http.
         newId: generateUUID,
 
+        // Rows come out in the current shape (see utils normalizeTravelItem), so a
+        // trip saved before the Type column reads the way the server now cleans it.
+        _normalizeTrip: function(trip) {
+            return trip && { ...trip, items: (trip.items || []).map(global.AcquacottaUtils.normalizeTravelItem) };
+        },
+
         getTrips: async function() {
-            const trips = await getAllFromStore(STORES.TRIPS);
+            const trips = (await getAllFromStore(STORES.TRIPS)).map(t => this._normalizeTrip(t));
             return trips.sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999')
                 || (a.name || '').localeCompare(b.name || ''));
         },
 
         getTrip: async function(id) {
-            return getFromStore(STORES.TRIPS, id);
+            return this._normalizeTrip(await getFromStore(STORES.TRIPS, id));
         },
 
         // Create or replace a whole trip (its itinerary included) and log the change
         // locally. The server writes the real history entry when the sync lands.
         // `reverts` names the history entry this save undoes (see undoTravelEntry).
         saveTrip: async function(trip, { reverts = null } = {}) {
-            const before = trip.id ? await getFromStore(STORES.TRIPS, trip.id) : null;
+            const before = trip.id ? this._normalizeTrip(await getFromStore(STORES.TRIPS, trip.id)) : null;
             const now = new Date().toISOString();
             const record = { status: 'planned', on_family_calendar: true, items: [], ...trip,
                 id: trip.id || generateUUID(), created_at: trip.created_at || now, updated_at: now };

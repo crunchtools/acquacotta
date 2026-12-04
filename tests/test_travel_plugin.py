@@ -80,6 +80,13 @@ class TestValidation:
         "overrides",
         [
             {"event": "Teleport"},
+            {"type": "Rocket"},
+            {"type": "Flight", "step": "Check In"},
+            {"status": "Maybe"},
+            {"currency": "euro"},
+            {"paid_by": "Someone"},
+            {"tags": "Work"},
+            {"who": ["x" * 61]},
             {"time": "25:00"},
             {"cost": "12"},
             {"cost": True},
@@ -88,6 +95,32 @@ class TestValidation:
     def test_clean_item_rejects(self, overrides):
         with pytest.raises(ValueError):
             tp.clean_item(_item(**overrides))
+
+    @pytest.mark.parametrize(
+        ("event", "reservation", "expected"),
+        [
+            ("Depart", "Flight: TBD", ("Flight", "Depart", "To book")),
+            ("Depart", "Train/flight: TBD", ("Flight", "Depart", "To book")),
+            ("Arrive", "Train 9312", ("Train", "Arrive", "Booked")),
+            ("Check Out", "", ("Lodging", "Check Out", "Booked")),
+            ("Rent Car", "Hertz", ("Car", "Pick Up", "Booked")),
+            ("Activity", "", ("Activity", "", "Booked")),
+        ],
+    )
+    def test_clean_item_migrates_the_old_event_column(self, event, reservation, expected):
+        clean = tp.clean_item(_item(event=event, reservation=reservation))
+        assert (clean["type"], clean["step"], clean["status"]) == expected
+        assert "event" not in clean
+
+    def test_clean_item_defaults_steps_and_trims_labels(self):
+        clean = tp.clean_item({"id": str(uuid.uuid4()), "type": "Lodging", "who": [" Scott ", "Scott", ""]})
+        assert (clean["step"], clean["status"], clean["currency"], clean["who"]) == (
+            "Check In",
+            "Idea",
+            "USD",
+            ["Scott"],
+        )
+        assert tp.clean_item({"id": str(uuid.uuid4()), "type": "Food", "step": "Depart"})["step"] == ""
 
     def test_clean_item_rounds_cost_and_keeps_the_map_place(self):
         clean = tp.clean_item(_item(cost=12.345, map=" ULB Solbosch ", time="09:30"))
@@ -266,10 +299,18 @@ class TestMcpTools:
 
     def test_round_trip(self, tools):
         trip = tools("create_trip", name="Fool's Ride", start_date="2027-04-22", end_date="2027-04-25", room="707")
-        tools("add_itinerary_item", trip_id=trip["id"], date="2027-04-22", event="Arrive", city="Cleveland")
+        tools(
+            "add_itinerary_item",
+            trip_id=trip["id"],
+            date="2027-04-22",
+            type="Flight",
+            step="Arrive",
+            city="Cleveland",
+            who=["Scott", "Scott"],
+        )
         tools("update_trip", trip_id=trip["id"], parking="3B North")
         [row] = tools("list_itinerary", trip_id=trip["id"], date="2027-04-22")
-        assert row["city"] == "Cleveland"
+        assert (row["city"], row["type"], row["step"], row["who"]) == ("Cleveland", "Flight", "Arrive", ["Scott"])
         [summary] = tools("travel_summary")
         assert summary["room"] == "707" and summary["parking"] == "3B North"
         history = tools("travel_history", trip_id=trip["id"])

@@ -52,11 +52,40 @@ PLUGIN_METADATA = {
 TRAVEL_FILE = "data.json"
 PLUGIN_FOLDER = "plugins/travel"
 
-# The spreadsheet's Event dropdown, in its order.
-EVENTS = ("Arrive", "Depart", "Check In", "Check Out", "Rent Car", "Return Car", "Activity")
+# A row's type follows schema.org's Reservation subtypes (FlightReservation,
+# LodgingReservation, ...), shortened. A booking has a start and an end, each its
+# own row: its step. Food and Activity are one moment and have no step.
+TYPES = ("Flight", "Train", "Bus", "Boat", "Car", "Taxi", "Lodging", "Food", "Activity")
+_TRANSPORT_STEPS = ("Depart", "Arrive")
+_HIRE_STEPS = ("Pick Up", "Drop Off")
+STEPS = {
+    "Flight": _TRANSPORT_STEPS,
+    "Train": _TRANSPORT_STEPS,
+    "Bus": _TRANSPORT_STEPS,
+    "Boat": _TRANSPORT_STEPS,
+    "Car": _HIRE_STEPS,
+    "Taxi": _HIRE_STEPS,
+    "Lodging": ("Check In", "Check Out"),
+    "Food": (),
+    "Activity": (),
+}
+ITEM_STATUSES = ("Idea", "To book", "Booked", "Paid", "Cancelled")
+PAYERS = ("Me", "Corporate card", "Reimbursable")
+# The first spreadsheet's Event column, and what each becomes (see _from_event).
+LEGACY_EVENTS = {
+    "Depart": (None, "Depart"),
+    "Arrive": (None, "Arrive"),
+    "Check In": ("Lodging", "Check In"),
+    "Check Out": ("Lodging", "Check Out"),
+    "Rent Car": ("Car", "Pick Up"),
+    "Return Car": ("Car", "Drop Off"),
+    "Activity": ("Activity", ""),
+}
+# A Depart or Arrive names its mode in the text, if anywhere; first match wins.
+_MODE_WORDS = (("flight", "Flight"), ("train", "Train"), ("bus", "Bus"), ("ferry", "Boat"), ("boat", "Boat"))
 STATUSES = ("planned", "booked", "done", "cancelled")
-# Itinerary events that put a timed entry on the family calendar beside the trip itself.
-CALENDAR_EVENTS = ("Arrive", "Depart")
+# Steps that put a timed entry on the family calendar beside the trip itself.
+CALENDAR_STEPS = _TRANSPORT_STEPS
 
 TRIP_TEXT_FIELDS = (
     "name",
@@ -72,10 +101,23 @@ TRIP_TEXT_FIELDS = (
     "rental_car",
     "notes",
 )
-ITEM_TEXT_FIELDS = ("country", "city", "reservation", "description", "notes")
+ITEM_TEXT_FIELDS = ("country", "city", "reservation", "confirmation", "description", "notes")
+ITEM_LIST_FIELDS = ("who", "tags")
 # The non-text fields an MCP tool may set on a trip or an itinerary row.
 _TRIP_SCALARS = ("status", "start_date", "end_date", "on_family_calendar", "trip_map")
-_ITEM_FIELDS = (*ITEM_TEXT_FIELDS, "date", "time", "event", "map", "cost")
+_ITEM_FIELDS = (
+    *ITEM_TEXT_FIELDS,
+    *ITEM_LIST_FIELDS,
+    "date",
+    "time",
+    "type",
+    "step",
+    "status",
+    "map",
+    "cost",
+    "currency",
+    "paid_by",
+)
 # Fields a diff ignores: bookkeeping, not something the user changed.
 _UNTRACKED = ("updated_at", "created_at")
 
@@ -85,6 +127,9 @@ _TIME_RE = re.compile(r"\A([01]\d|2[0-3]):[0-5]\d\Z")
 _MAX_STR = 2000
 _MAX_TRIPS = 2000
 _MAX_ITEMS = 500
+_MAX_LABELS = 20  # names in a row's who or tags
+_MAX_LABEL = 60
+_CURRENCY_RE = re.compile(r"\A[A-Z]{3}\Z")
 _HISTORY_LIMIT = 50
 _ROW_PATH = 2  # ["items", <id>]: a whole row added or removed
 _ICS_LINE_OCTETS = 75  # RFC 5545 §3.1
@@ -162,25 +207,81 @@ def _clean_cost(value):
     return round(float(value), 2)
 
 
+def _clean_choice(value, choices, name, default):
+    """One of ``choices``; unset (None or '') is ``default``."""
+    unset = value in (None, "")
+    if not unset and value not in choices:
+        raise ValueError(f"{name} must be one of {choices}")
+    return default if unset else value
+
+
+def _clean_texts(record, fields):
+    """The text ``fields`` of a trip or row, each checked by _clean_text."""
+    return {field: _clean_text(record.get(field), field) for field in fields}
+
+
+def _clean_labels(value, name):
+    """A list of short names (who, tags): trimmed, de-duplicated, in order."""
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list) or len(value) > _MAX_LABELS:
+        raise ValueError(f"{name} must be a list of at most {_MAX_LABELS} names")
+    labels = []
+    for label in value:
+        if not isinstance(label, str) or len(label.strip()) > _MAX_LABEL:
+            raise ValueError(f"each of {name} must be a string up to {_MAX_LABEL} characters")
+        if label.strip() and label.strip() not in labels:
+            labels.append(label.strip())
+    return labels
+
+
+def _from_event(item):
+    """The type, step and status a row from the first spreadsheet (an Event
+    column, no type) stands for. utils.js normalizeTravelItem does the same."""
+    if item["event"] not in LEGACY_EVENTS:
+        raise ValueError(f"event must be one of {tuple(LEGACY_EVENTS)}")
+    kind, step = LEGACY_EVENTS[item["event"]]
+    text = f"{item.get('reservation') or ''} {item.get('description') or ''}".lower()
+    if kind is None:
+        kind = next((mode for word, mode in _MODE_WORDS if word in text), "Flight")
+    status = item.get("status") or ("To book" if "tbd" in text else "Booked")
+    return kind, step, status
+
+
 def clean_item(item):
     """Validate one itinerary row; return a clean copy or raise ValueError."""
     if not isinstance(item, dict):
         raise ValueError("each itinerary item must be an object")
-    event = item.get("event") or "Activity"
-    if event not in EVENTS:
-        raise ValueError(f"event must be one of {EVENTS}")
+    if not item.get("type") and item.get("event"):
+        kind, step, status = _from_event(item)
+    else:
+        kind = _clean_choice(item.get("type"), TYPES, "type", "Activity")
+        step, status = item.get("step") or "", item.get("status")
+    steps = STEPS[kind]
+    if step not in steps:  # a type with steps always has one; one without, none
+        if step and not steps:
+            step = ""
+        elif steps:
+            step = steps[0] if not step else _clean_choice(step, steps, f"step for {kind}", steps[0])
+    currency = (item.get("currency") or "USD").upper()
+    if not isinstance(currency, str) or not _CURRENCY_RE.match(currency):
+        raise ValueError("currency must be a three-letter ISO 4217 code")
     clean = {
         "id": _clean_id(item.get("id"), "item id"),
         "date": _clean_date(item.get("date"), "item date"),
         "time": _clean_time(item.get("time")),
-        "event": event,
+        "type": kind,
+        "step": step,
+        "status": _clean_choice(status, ITEM_STATUSES, "status", "Idea"),
         # A place to look up (GVA, CERN, ULB Solbosch) or a link; the UI turns a
         # place into a map search and only ever links http(s).
         "map": _clean_text(item.get("map"), "map").strip(),
         "cost": _clean_cost(item.get("cost")),
+        "currency": currency,
+        "paid_by": _clean_choice(item.get("paid_by"), PAYERS, "paid_by", ""),
     }
-    for field in ITEM_TEXT_FIELDS:
-        clean[field] = _clean_text(item.get(field), field)
+    clean.update(_clean_texts(item, ITEM_TEXT_FIELDS))
+    clean.update({field: _clean_labels(item.get(field), field) for field in ITEM_LIST_FIELDS})
     return clean
 
 
@@ -188,15 +289,12 @@ def clean_trip(trip):
     """Validate one trip and its itinerary; return a clean copy or raise ValueError."""
     if not isinstance(trip, dict):
         raise ValueError("each trip must be an object")
-    status = trip.get("status") or "planned"
-    if status not in STATUSES:
-        raise ValueError(f"status must be one of {STATUSES}")
     items = trip.get("items") or []
     if not isinstance(items, list) or len(items) > _MAX_ITEMS:
         raise ValueError(f"items must be a list of at most {_MAX_ITEMS}")
     clean = {
         "id": _clean_id(trip.get("id")),
-        "status": status,
+        "status": _clean_choice(trip.get("status"), STATUSES, "status", "planned"),
         "start_date": _clean_date(trip.get("start_date"), "start_date"),
         "end_date": _clean_date(trip.get("end_date"), "end_date"),
         "on_family_calendar": bool(trip.get("on_family_calendar", True)),
@@ -205,8 +303,7 @@ def clean_trip(trip):
         "created_at": _clean_text(trip.get("created_at"), "created_at") or None,
         "updated_at": _clean_text(trip.get("updated_at"), "updated_at") or None,
     }
-    for field in TRIP_TEXT_FIELDS:
-        clean[field] = _clean_text(trip.get(field), field)
+    clean.update(_clean_texts(trip, TRIP_TEXT_FIELDS))
     if not clean["name"].strip():
         raise ValueError("name is required")
     if clean["start_date"] and clean["end_date"] and clean["end_date"] < clean["start_date"]:
@@ -689,7 +786,7 @@ def add_item(drive_service, folder_id, trip_id, fields):
 
 def modify_item(drive_service, folder_id, trip_id, item_id, fields):
     """Apply the non-None ``fields`` to one itinerary row. Returns it, or None."""
-    allowed = {*ITEM_TEXT_FIELDS, "date", "time", "event", "map", "cost"}
+    allowed = set(_ITEM_FIELDS)
     updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
 
     def change(trips):
@@ -815,7 +912,7 @@ def build_ics(trips, calendar_name="Travel"):
             lines.append(f"DESCRIPTION:{_ics_text(description)}")
         lines.append("END:VEVENT")
         for item in trip.get("items", []):
-            if item["event"] not in CALENDAR_EVENTS or not item.get("date"):
+            if item["step"] not in CALENDAR_STEPS or item["status"] == "Cancelled" or not item.get("date"):
                 continue
             where = ", ".join(p for p in (item.get("city"), item.get("country")) if p)
             lines += ["BEGIN:VEVENT", f"UID:{item['id']}@acquacotta", f"DTSTAMP:{stamp}"]
@@ -823,7 +920,8 @@ def build_ics(trips, calendar_name="Travel"):
                 lines.append(f"DTSTART:{_compact(item['date'])}T{item['time'].replace(':', '')}00")
             else:
                 lines.append(f"DTSTART;VALUE=DATE:{_compact(item['date'])}")
-            lines.append(f"SUMMARY:{_ics_text(item['event'] + (' ' + where if where else '') + ' · ' + trip['name'])}")
+            what = f"{item['type']} {item['step'].lower()}" + (f" {where}" if where else "")
+            lines.append(f"SUMMARY:{_ics_text(what + ' · ' + trip['name'])}")
             if item.get("description"):
                 lines.append(f"DESCRIPTION:{_ics_text(item['description'])}")
             lines.append("END:VEVENT")
@@ -865,8 +963,9 @@ def register_mcp_tools(mcp, require_ctx):
             Trip records: id, name, status (planned|booked|done|cancelled),
             start_date, end_date, destination, purpose, hotel, hotel_address, room,
             hotel_confirmation, airport, parking, flight, rental_car, notes,
-            on_family_calendar, items (itinerary rows: id, date, time, event,
-            country, city, map, reservation, cost, description, notes) and link.
+            on_family_calendar, items (itinerary rows: id, date, time, type,
+            step, status, country, city, map, reservation, confirmation, cost,
+            currency, paid_by, who, tags, description, notes) and link.
         """
         return [_link(t) for t in _call(query_trips, upcoming, q)]
 
@@ -972,13 +1071,20 @@ def register_mcp_tools(mcp, require_ctx):
     def add_itinerary_item(
         trip_id: str,
         date: str,
-        event: str = "Activity",
+        type: str = "Activity",
+        step: str = "",
+        status: str = "Idea",
         city: str = "",
         country: str = "",
         time: str = "",
         map: str = "",
         reservation: str = "",
+        confirmation: str = "",
         cost: float | None = None,
+        currency: str = "USD",
+        paid_by: str = "",
+        who: list[str] | None = None,
+        tags: list[str] | None = None,
         description: str = "",
         notes: str = "",
     ) -> dict:
@@ -987,12 +1093,21 @@ def register_mcp_tools(mcp, require_ctx):
         Args:
             trip_id: The trip.
             date: YYYY-MM-DD.
-            event: Arrive, Depart, Check In, Check Out, Rent Car, Return Car or Activity.
+            type: Flight, Train, Bus, Boat, Car, Taxi, Lodging, Food or Activity
+                (schema.org's reservation types).
+            step: Which end of the booking this row is: Depart or Arrive (Flight,
+                Train, Bus, Boat), Pick Up or Drop Off (Car, Taxi), Check In or
+                Check Out (Lodging); none for Food and Activity. A booking is
+                usually two rows, one per step.
+            status: Idea, To book, Booked, Paid or Cancelled.
             city, country: Where.
             time: Local time as HH:MM (24-hour), or "".
             map: The place to look up on a map (an airport code, a venue) or a link.
-            reservation: Confirmation number or booking reference.
-            cost: Amount, a number.
+            reservation: Provider and detail (UA 956, seat 23C; Hotel Ibis).
+            confirmation: The confirmation number shown at a counter.
+            cost: Amount, a number, in currency (ISO 4217, default USD).
+            paid_by: Me, Corporate card or Reimbursable, or "".
+            who: Travellers on this row; tags: free labels (Work, Must-do).
             description, notes: Free text.
         """
         fields = {k: v for k, v in locals().items() if k in _ITEM_FIELDS}
@@ -1006,17 +1121,25 @@ def register_mcp_tools(mcp, require_ctx):
         trip_id: str,
         item_id: str,
         date: str | None = None,
-        event: str | None = None,
+        type: str | None = None,
+        step: str | None = None,
+        status: str | None = None,
         city: str | None = None,
         country: str | None = None,
         time: str | None = None,
         map: str | None = None,
         reservation: str | None = None,
+        confirmation: str | None = None,
         cost: float | None = None,
+        currency: str | None = None,
+        paid_by: str | None = None,
+        who: list[str] | None = None,
+        tags: list[str] | None = None,
         description: str | None = None,
         notes: str | None = None,
     ) -> dict:
-        """Change fields on one itinerary row; only the ones given change."""
+        """Change fields on one itinerary row; only the ones given change (see
+        add_itinerary_item). who and tags replace the whole list."""
         fields = {k: v for k, v in locals().items() if k in _ITEM_FIELDS}
         item = _call(modify_item, trip_id, item_id, fields)
         if item is None:
