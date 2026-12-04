@@ -371,16 +371,13 @@
         .todo-completed-header:hover { color: var(--text-primary); }
         .todo-notes-preview { font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 400px; }
         /* Travel */
-        /* A row's chip is coloured by its type (schema.org's reservation types); a
-           booking's end step (Arrive, Drop Off, Check Out) is the tinted variant. */
+        /* A row's Type chip is coloured by its type (schema.org's reservation types);
+           its Step chip is outlined in the same colour. */
         .ev { display: inline-block; font-size: 0.75rem; padding: 0.15rem 0.55rem; border-radius: 999px; font-weight: 600;
             white-space: nowrap; line-height: 1.35; background: var(--c, #6b7280); color: var(--fg, #fff); }
         .ty-flight { --c: #1c55b8; } .ty-train { --c: #0f766e; } .ty-bus { --c: #6d28d9; } .ty-boat { --c: #0369a1; }
         .ty-car { --c: #b45309; } .ty-taxi { --c: #e0b000; --fg: #2b2100; } .ty-lodging { --c: #b3150b; }
         .ty-food { --c: #ea580c; } .ty-activity { --c: #c4dde6; --fg: #0b3c4d; }
-        .ev.end { background: color-mix(in srgb, var(--c) 22%, transparent); color: color-mix(in srgb, var(--c) 40%, #fff);
-            box-shadow: inset 0 0 0 1.5px var(--c); }
-        .ev.ty-activity.end, .ev.ty-taxi.end { color: var(--c); }
         /* Status and payer chips are outlined, so they never read as a type. */
         .ev.st { background: transparent; color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
         .ev.st[class*="ty-"] { color: color-mix(in srgb, var(--c) 55%, #fff); }  /* a step, in its type's colour */
@@ -465,6 +462,16 @@
         .ev-pick > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; padding: 0; margin: 0; border: none; }
         .ev-pick > select option { background: var(--bg-secondary); color: var(--text-primary); }
         .ev-pick:focus-within > .ev { outline: 2px solid var(--accent); outline-offset: 1px; }
+        /* In the table every chip fills its column, so a column of chips lines up. */
+        .travel-chip-cell .ev-pick { display: block; }
+        .travel-chip-cell .ev-pick > .ev { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+        /* On a phone card the chips have fixed widths too, so the cards line up. */
+        .travel-item-card .ev-type, .travel-card-top .ev-pick:nth-child(1) > .ev { width: 4.9rem; }
+        .travel-item-card .ev-step, .travel-card-top .ev-pick:nth-child(2) > .ev { width: 5.4rem; }
+        .travel-item-card .ev-status, .travel-card-top .ev-pick:nth-child(3) > .ev { width: 5.3rem; }
+        .travel-item-card .ev-type, .travel-item-card .ev-step, .travel-item-card .ev-status { display: inline-block; text-align: center; }
+        .travel-card-top .ev-pick:empty { width: 5.4rem; }  /* no step: keep Status in its slot */
+        .travel-card-top .ev-pick > .ev { display: flex; justify-content: space-between; align-items: center; }
         .ev-caret { display: inline-block; margin-left: 0.35rem; border: 0.22rem solid transparent; border-top-color: currentColor;
             border-bottom: 0; vertical-align: middle; opacity: 0.8; }
         select.ev { appearance: none; -webkit-appearance: none; border: none; cursor: pointer; font-family: inherit; padding-right: 1.3rem;
@@ -472,7 +479,6 @@
             background-position: right 0.55rem center, right 0.3rem center; background-size: 0.25rem 0.25rem; background-repeat: no-repeat;
             width: auto; max-width: 100%; margin: 0; flex: none; }
         select.ev:not(.st) { background-color: var(--c); }
-        select.ev.end { background-color: color-mix(in srgb, var(--c) 22%, transparent); }
         select.ev option, select.ev optgroup { background: var(--bg-secondary); color: var(--text-primary); }
         .travel-cards { display: none; }
         .travel-day { font-size: 0.8rem; color: var(--text-secondary); margin: 0.75rem 0 0.25rem; font-weight: 600; display: flex; align-items: center; gap: 0.25rem; }
@@ -9224,9 +9230,6 @@
         }
 
         const travelSlug = v => (v || '').toLowerCase().replace(/\s+/g, '-');
-        // The end of a booking (Arrive, Drop Off, Check Out) is the tinted chip.
-        const travelIsEnd = i => !!i.step && AcquacottaUtils.TRAVEL_STEPS[i.type].indexOf(i.step) === 1;
-        const travelTypeClass = i => `ty-${travelSlug(i.type)}${travelIsEnd(i) ? ' end' : ''}`;
         const travelTypeLabel = i => i.step ? `${i.type} · ${i.step}` : i.type;
 
         // A Map cell is a place to look up (GVA, ULB Solbosch) or a link of its own.
@@ -9377,7 +9380,7 @@
         // and Notes have none: they share what the window has left.
         const TRAVEL_COLUMNS = [
             ['date', 'Date', 'date', 3.4], ['day', 'Day', 'day', 3.2], ['time', 'Time', 'time', 3.8],
-            ['type', 'Type', 'type', 6], ['step', 'Step', 'step', 7.4], ['status', 'Status', 'status', 6],
+            ['type', 'Type', 'type', 6.4], ['step', 'Step', 'step', 7.2], ['status', 'Status', 'status', 6.8],
             ['country', 'Country', 'line', 6], ['city', 'City', 'line', 6], ['map', 'Map', 'line', 7],
             ['reservation', 'Reservation', 'text', 9], ['cost', 'Cost', 'cost', 5.6],
             ['description', 'Description', 'text', null], ['notes', 'Notes', 'text', null]
@@ -9471,8 +9474,9 @@
                     <div class="travel-drag">${handle(i)}</div>
                     <div class="todo-content">
                         <div class="todo-title">${i.time ? `<span class="todo-time">${escapeHtml(i.time)}</span>` : ''}
-                            <span class="ev ${travelTypeClass(i)}">${escapeHtml(travelTypeLabel(i))}</span>
-                            <span class="ev st st-${travelSlug(i.status)}">${escapeHtml(i.status)}</span>
+                            <span class="ev ev-type ty-${travelSlug(i.type)}">${escapeHtml(i.type)}</span>
+                            ${i.step ? `<span class="ev ev-step st ty-${travelSlug(i.type)}">${escapeHtml(i.step)}</span>` : '<span class="ev-step"></span>'}
+                            <span class="ev ev-status st st-${travelSlug(i.status)}">${escapeHtml(i.status)}</span>
                             <span>${escapeHtml(i.description || where || 'Tap to fill in')}</span></div>
                         ${i.description && where ? `<div class="todo-notes-preview">${escapeHtml(where)}</div>` : ''}
                         ${meta.length ? `<div class="todo-meta">${meta.join('')}</div>` : ''}
@@ -9498,7 +9502,7 @@
             return `<div class="todo-item travel-item-card travel-card-open ty-${travelSlug(i.type)}" data-row="${i.id}">
                 <div class="travel-drag">${handle(i)}</div>
                 <div class="todo-content">
-                    <div class="travel-card-top">${travelTypeSelect(i)} ${travelStepSelect(i)} ${travelStatusSelect(i)}
+                    <div class="travel-card-top">${travelTypeSelect(i)} ${travelStepSelect(i) || '<span class="ev-pick"></span>'} ${travelStatusSelect(i)}
                         <button class="secondary" onclick="closeTravelCard()">Done</button></div>
                     <div class="travel-card-grid">
                         ${field('description', 'Description', 'text', true)}
