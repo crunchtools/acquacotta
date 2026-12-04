@@ -421,9 +421,12 @@
             border-bottom: 2px solid var(--bg-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
         .travel-table td { padding: 0.5rem; vertical-align: middle; line-height: 1.4; border-bottom: 1px solid var(--bg-tertiary);
-            position: relative; overflow-wrap: anywhere; }
+            position: relative; overflow-wrap: break-word; }
+        /* Every row is two lines tall; longer text is clipped to two lines and shows
+           whole in the editor a click opens over it. */
+        .travel-table tr.travel-row > td { height: 3.4rem; padding-top: 0.25rem; padding-bottom: 0.25rem; }
+        .travel-table .tc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
         .travel-table td.travel-day-cell { white-space: nowrap; color: var(--text-secondary); }
-        .travel-table td.travel-cell:empty::after { content: '\00a0'; }
         .travel-table tr.travel-row:hover td { background: color-mix(in srgb, var(--bg-tertiary) 55%, transparent); }
         .travel-table tr.travel-new-day td { border-top: 2px solid var(--bg-tertiary); }
         .travel-table tr.travel-cancelled td:not(.travel-drag) { opacity: 0.5; }
@@ -464,14 +467,17 @@
         .ev-pick:focus-within > .ev { outline: 2px solid var(--accent); outline-offset: 1px; }
         /* In the table every chip fills its column, so a column of chips lines up. */
         .travel-chip-cell .ev-pick { display: block; }
-        .travel-chip-cell .ev-pick > .ev { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+        .travel-chip-cell .ev-pick > .ev { display: block; width: 100%; text-align: center; position: relative; padding-left: 0.9rem; padding-right: 0.9rem; }
+        .travel-chip-cell .ev-caret, .travel-card-top .ev-caret { position: absolute; right: 0.45rem; top: 50%; margin: -0.1rem 0 0; }
         /* On a phone card the chips have fixed widths too, so the cards line up. */
         .travel-item-card .ev-type, .travel-card-top .ev-pick:nth-child(1) > .ev { width: 4.9rem; }
-        .travel-item-card .ev-step, .travel-card-top .ev-pick:nth-child(2) > .ev { width: 5.4rem; }
-        .travel-item-card .ev-status, .travel-card-top .ev-pick:nth-child(3) > .ev { width: 5.3rem; }
+        .travel-item-card .ev-step, .travel-card-top .ev-pick:nth-child(2) > .ev { width: 5.3rem; }
+        .travel-item-card .ev-status, .travel-card-top .ev-pick:nth-child(3) > .ev { width: 5.1rem; }
         .travel-item-card .ev-type, .travel-item-card .ev-step, .travel-item-card .ev-status { display: inline-block; text-align: center; }
-        .travel-card-top .ev-pick:empty { width: 5.4rem; }  /* no step: keep Status in its slot */
-        .travel-card-top .ev-pick > .ev { display: flex; justify-content: space-between; align-items: center; }
+        .travel-card-top .ev-pick:empty { width: 5.3rem; }  /* no step: keep Status in its slot */
+        .travel-card-top .ev-pick > .ev { display: block; text-align: center; position: relative; padding-left: 0.4rem; padding-right: 0.8rem; }
+        .travel-item-card .ev { font-size: 0.7rem; padding-left: 0.3rem; padding-right: 0.3rem; }
+        .travel-item-card .todo-title, .travel-card-top { gap: 0.25rem; }
         .ev-caret { display: inline-block; margin-left: 0.35rem; border: 0.22rem solid transparent; border-top-color: currentColor;
             border-bottom: 0; vertical-align: middle; opacity: 0.8; }
         select.ev { appearance: none; -webkit-appearance: none; border: none; cursor: pointer; font-family: inherit; padding-right: 1.3rem;
@@ -503,7 +509,8 @@
         .travel-card-open { cursor: default; }
         .travel-card-open .todo-content { flex: 1; min-width: 0; }
         .travel-card-top { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap; }
-        .travel-card-top button { padding: 0.3rem 0.9rem; font-size: 0.85rem; margin-left: auto; width: auto; }
+        .travel-card-done { display: flex; justify-content: flex-end; }
+        .travel-card-done button { padding: 0.4rem 1.2rem; font-size: 0.9rem; width: auto; }
         .travel-card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.5rem; }
         .travel-card-field { display: block; margin-bottom: 0.4rem; min-width: 0; }
         .travel-card-field.wide { grid-column: 1 / -1; }
@@ -9381,8 +9388,8 @@
         const TRAVEL_COLUMNS = [
             ['date', 'Date', 'date', 3.4], ['day', 'Day', 'day', 3.2], ['time', 'Time', 'time', 3.8],
             ['type', 'Type', 'type', 6.4], ['step', 'Step', 'step', 7.2], ['status', 'Status', 'status', 6.8],
-            ['country', 'Country', 'line', 6], ['city', 'City', 'line', 6], ['map', 'Map', 'line', 7],
-            ['reservation', 'Reservation', 'text', 9], ['cost', 'Cost', 'cost', 5.6],
+            ['country', 'Country', 'line', 6.6], ['city', 'City', 'line', 5.6], ['map', 'Map', 'line', 6.4],
+            ['reservation', 'Reservation', 'text', 8], ['cost', 'Cost', 'cost', 5.4],
             ['description', 'Description', 'text', null], ['notes', 'Notes', 'text', null]
         ];
         let travelOpenCard = null;  // the phone card showing its fields
@@ -9429,7 +9436,7 @@
                 return '<div class="empty" style="padding: 1.5rem;">No itinerary yet. Use + Row, or Paste rows to bring a trip spreadsheet over.</div>';
             }
             const handle = i => `<button aria-label="Drag to move; arrow keys move one place" title="Drag to move"
-                onpointerdown="startTravelDrag(event, '${i.id}')" onkeydown="travelDragKey(event, '${i.id}')" onclick="event.stopPropagation()">&#8942;&#8942;</button>`;
+                onpointerdown="startTravelDrag(event, '${i.id}')" onkeydown="travelDragKey(event, '${i.id}')" onclick="event.stopPropagation()">&#10303;</button>`;
             const del = i => `<button onclick="event.stopPropagation(); deleteItemConfirm('${i.id}')" title="Delete row" aria-label="Delete">&times;</button>`;
             const addOnDay = date => `<button class="travel-add-day" onclick="event.stopPropagation(); addTravelRow('${date || ''}')" title="Add a row on this day" aria-label="Add a row on this day">+</button>`;
 
@@ -9446,7 +9453,8 @@
                     const cls = { date: 'travel-date', cost: 'travel-cost' }[field] || '';
                     // A day's first row shows its date; the rest leave it blank, as the sheet does.
                     const view = field === 'date' && !first ? '' : travelCellView(i, field);
-                    return `<td class="travel-cell ${cls}" data-item="${i.id}" data-field="${field}" data-kind="${kind}" onclick="editTravelCell(this)">${view}</td>`;
+                    const tip = ['reservation', 'description', 'notes', 'map'].includes(field) && i[field] ? ` title="${escapeHtml(i[field])}"` : '';
+                    return `<td class="travel-cell ${cls}" data-item="${i.id}" data-field="${field}" data-kind="${kind}"${tip} onclick="editTravelCell(this)"><div class="tc">${view}</div></td>`;
                 }).join('');
                 const classes = ['travel-row', first && n ? 'travel-new-day' : '', i.status === 'Cancelled' ? 'travel-cancelled' : ''].join(' ');
                 return `<tr class="${classes}" data-row="${i.id}"><td class="travel-drag">${handle(i)}</td>${cells}<td class="travel-del">${del(i)}</td></tr>`;
@@ -9502,8 +9510,7 @@
             return `<div class="todo-item travel-item-card travel-card-open ty-${travelSlug(i.type)}" data-row="${i.id}">
                 <div class="travel-drag">${handle(i)}</div>
                 <div class="todo-content">
-                    <div class="travel-card-top">${travelTypeSelect(i)} ${travelStepSelect(i) || '<span class="ev-pick"></span>'} ${travelStatusSelect(i)}
-                        <button class="secondary" onclick="closeTravelCard()">Done</button></div>
+                    <div class="travel-card-top">${travelTypeSelect(i)} ${travelStepSelect(i) || '<span class="ev-pick"></span>'} ${travelStatusSelect(i)}</div>
                     <div class="travel-card-grid">
                         ${field('description', 'Description', 'text', true)}
                         ${field('date', 'Date', 'date')}${field('time', 'Time', 'time')}
@@ -9515,6 +9522,7 @@
                         ${field('map', 'Map (place or link)', 'text', true)}
                         ${field('notes', 'Notes', 'textarea', true)}
                     </div>
+                    <div class="travel-card-done"><button class="secondary" onclick="closeTravelCard()">Done</button></div>
                 </div>
                 <div class="travel-del">${del(i)}</div>
             </div>`;
