@@ -660,6 +660,18 @@ describe('linkifyText', function() {
     });
 });
 
+describe('tripCountdown', function() {
+    it('should count down, then say traveling, then nothing', function() {
+        var trip = { start_date: '2026-12-06', end_date: '2026-12-14' };
+        expect(utils.tripCountdown(trip, '2026-12-01')).toBe('in 5 days');
+        expect(utils.tripCountdown(trip, '2026-12-05')).toBe('tomorrow');
+        expect(utils.tripCountdown(trip, '2026-12-06')).toBe('today');
+        expect(utils.tripCountdown(trip, '2026-12-10')).toBe('traveling');
+        expect(utils.tripCountdown(trip, '2026-12-15')).toBe('');
+        expect(utils.tripCountdown({ start_date: null }, '2026-12-01')).toBe('');
+    });
+});
+
 describe('formatTripDates', function() {
     it('should collapse the month and year when they are shared', function() {
         expect(utils.formatTripDates('2027-04-22', '2027-04-25')).toBe('Apr 22 – 25, 2027');

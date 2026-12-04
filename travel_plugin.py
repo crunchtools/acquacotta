@@ -285,6 +285,8 @@ def clean_trip(trip):
         "on_family_calendar": bool(trip.get("on_family_calendar", True)),
         "trip_map": _clean_url(trip.get("trip_map"), "trip_map"),
         "rates": _clean_rates(trip.get("rates")),
+        # Set while the trip has a read-only share link; clearing it turns the links off.
+        "share_id": _clean_id(trip["share_id"], "share_id") if trip.get("share_id") else "",
         "items": [clean_item(i) for i in items],
         "created_at": _clean_text(trip.get("created_at"), "created_at") or None,
         "updated_at": _clean_text(trip.get("updated_at"), "updated_at") or None,
@@ -625,6 +627,12 @@ def query_trips(drive_service, folder_id, upcoming=False, q=None):
 
 def get_trip(drive_service, folder_id, trip_id):
     return next((t for t in read_travel(drive_service, folder_id)["trips"] if t["id"] == trip_id), None)
+
+
+def shared_trip(trips, trip_id, share_id):
+    """The trip a share link names, while it still carries that link's share id; else None."""
+    trip = next((t for t in trips if t["id"] == trip_id), None)
+    return trip if trip and trip.get("share_id") and trip["share_id"] == share_id else None
 
 
 def upcoming_summary(trips, today=None):

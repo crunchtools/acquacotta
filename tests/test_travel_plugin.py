@@ -474,3 +474,97 @@ class TestRates:
             tp.clean_trip(_trip(rates={"rates": {"usd": 1}}))
         with pytest.raises(ValueError):
             tp.clean_trip(_trip(rates={"rates": {"USD": -1}}))
+
+
+class TestShare:
+    """A trip's read-only share link: sealed, one trip, off once its share id is cleared."""
+
+    @pytest.fixture(autouse=True)
+    def key(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        monkeypatch.setenv("MCP_TOKEN_SEAL_KEY", Fernet.generate_key().decode())
+
+    @pytest.fixture
+    def shared(self, monkeypatch):
+        """One shared trip in a fake Drive; returns (trip, share_id)."""
+        import mcp_tokens
+
+        share_id = str(uuid.uuid4())
+        trip = tp.clean_trip(_trip(share_id=share_id))
+        other = tp.clean_trip(_trip(name="Other"))
+        monkeypatch.setattr(mcp_tokens, "drive_service", lambda refresh_token: f"drive:{refresh_token}")
+        monkeypatch.setattr(tp, "read_travel", lambda service, folder: {"trips": [trip, other], "history": []})
+        return trip, share_id, other
+
+    def test_share_id_is_a_uuid_or_empty(self):
+        assert tp.clean_trip(_trip())["share_id"] == ""
+        with pytest.raises(ValueError):
+            tp.clean_trip(_trip(share_id="guessable"))
+
+    def test_shared_trip_needs_the_matching_share_id(self):
+        sid = str(uuid.uuid4())
+        trip = tp.clean_trip(_trip(share_id=sid))
+        assert tp.shared_trip([trip], trip["id"], sid) is trip
+        assert tp.shared_trip([trip], trip["id"], str(uuid.uuid4())) is None
+        unshared = tp.clean_trip(_trip())
+        assert tp.shared_trip([unshared], unshared["id"], "") is None
+
+    def test_link_round_trip(self, authenticated_session, client, shared):
+        trip, share_id, _ = shared
+        res = authenticated_session.post("/api/travel/share", json={"trip_id": trip["id"], "share_id": share_id})
+        path = res.get_json()["path"]
+        assert res.status_code == 200 and path.startswith("/travel/share/aqs_v1.")
+        token = path.rsplit("/", 1)[1]
+        assert "fake-refresh-token" not in token  # sealed, not encoded
+        assert client.get(path).status_code == 200
+        got = client.get(f"/api/travel/share/{token}")
+        assert got.status_code == 200 and got.get_json()["trip"]["name"] == trip["name"]
+
+    def test_link_dies_with_the_share_id(self, authenticated_session, client, shared, monkeypatch):
+        trip, share_id, _ = shared
+        token = (
+            authenticated_session.post("/api/travel/share", json={"trip_id": trip["id"], "share_id": share_id})
+            .get_json()["path"]
+            .rsplit("/", 1)[1]
+        )
+        stopped = {**trip, "share_id": ""}
+        monkeypatch.setattr(tp, "read_travel", lambda service, folder: {"trips": [stopped], "history": []})
+        assert client.get(f"/api/travel/share/{token}").status_code == 404
+
+    def test_a_link_reaches_only_its_trip(self, authenticated_session, client, shared):
+        _, share_id, other = shared
+        token = (
+            authenticated_session.post("/api/travel/share", json={"trip_id": other["id"], "share_id": share_id})
+            .get_json()["path"]
+            .rsplit("/", 1)[1]
+        )
+        assert client.get(f"/api/travel/share/{token}").status_code == 404
+
+    def test_tampered_or_mcp_tokens_are_refused(self, client):
+        import mcp_tokens
+
+        assert client.get("/api/travel/share/aqs_v1.junk").status_code == 404
+        mcp = mcp_tokens.seal("x@example.com", "rt", "folder")
+        assert client.get(f"/api/travel/share/{mcp}").status_code == 404
+
+    def test_sharing_needs_drive_storage(self, client, monkeypatch):
+        monkeypatch.delenv(tp.SAMPLE_ENV, raising=False)
+        res = client.post("/api/travel/share", json={"trip_id": str(uuid.uuid4()), "share_id": str(uuid.uuid4())})
+        assert res.status_code == 400
+
+    def test_drive_failure_is_a_502(self, authenticated_session, client, shared, monkeypatch):
+        trip, share_id, _ = shared
+        token = (
+            authenticated_session.post("/api/travel/share", json={"trip_id": trip["id"], "share_id": share_id})
+            .get_json()["path"]
+            .rsplit("/", 1)[1]
+        )
+
+        def refused(refresh_token):
+            raise RuntimeError("invalid_grant")
+
+        import mcp_tokens
+
+        monkeypatch.setattr(mcp_tokens, "drive_service", refused)
+        assert client.get(f"/api/travel/share/{token}").status_code == 502

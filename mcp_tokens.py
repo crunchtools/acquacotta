@@ -27,6 +27,17 @@ from cryptography.fernet import Fernet, InvalidToken
 
 TOKEN_PREFIX = "aqc_v1."
 TOKEN_VERSION = 1
+# A trip's read-only share link carries the same credentials plus the trip and its
+# share id; see seal_share.
+SHARE_PREFIX = "aqs_v1."
+
+# OAuth scopes needed to exchange a refresh token for Drive access.
+SCOPES = [
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "openid",
+]
 
 
 class TokenError(Exception):
@@ -74,16 +85,23 @@ def seal(email, refresh_token, folder_id, issued_at=None):
     return TOKEN_PREFIX + blob.decode()
 
 
-def unseal(token):
+# What each kind of token must carry.
+MCP_FIELDS = ("email", "refresh_token", "folder_id", "issued_at")
+SHARE_FIELDS = ("trip_id", "share_id")
+
+
+def unseal(token, prefix=TOKEN_PREFIX, fields=MCP_FIELDS):
     """Decrypt and validate a token's cryptography; return its payload dict.
 
-    Raises :class:`TokenError` if the token is missing, malformed, or tampered
-    with. Does NOT check the revocation epoch — that requires the user's state
-    and is done by the caller via :func:`is_revoked`.
+    An MCP token by default; a share link token with ``SHARE_PREFIX`` and
+    ``SHARE_FIELDS``. Raises :class:`TokenError` if the token is missing,
+    malformed, tampered with, or lacks a field. Does NOT check the revocation
+    epoch — that requires the user's state and is done by the caller via
+    :func:`is_revoked`.
     """
-    if not token or not token.startswith(TOKEN_PREFIX):
+    if not token or not token.startswith(prefix):
         raise TokenError("Malformed token")
-    blob = token[len(TOKEN_PREFIX) :].encode()
+    blob = token[len(prefix) :].encode()
     try:
         raw = Fernet(seal_key()).decrypt(blob)
     except InvalidToken as exc:
@@ -94,10 +112,50 @@ def unseal(token):
         raise TokenError("Corrupt token payload") from exc
     if payload.get("v") != TOKEN_VERSION:
         raise TokenError("Unsupported token version")
-    for field in ("email", "refresh_token", "folder_id", "issued_at"):
+    for field in fields:
         if not payload.get(field):
             raise TokenError(f"Token missing {field}")
     return payload
+
+
+def seal_share(trip_id, share_id, refresh_token=None, folder_id=None):
+    """Seal a trip's read-only share link token.
+
+    It reaches exactly one trip: the server opens it, reads that trip from the
+    owner's Drive, and serves it only while the trip still carries ``share_id``,
+    so clearing the trip's share id turns every link off. Without credentials
+    (a dev server's sample trips) it names the trip alone.
+    """
+    payload = {"v": TOKEN_VERSION, "trip_id": trip_id, "share_id": share_id}
+    if refresh_token:
+        payload.update(refresh_token=refresh_token, folder_id=folder_id)
+    return SHARE_PREFIX + Fernet(seal_key()).encrypt(json.dumps(payload).encode()).decode()
+
+
+def drive_service(refresh_token):
+    """Exchange a refresh token for a live Google Drive service (nothing persisted).
+
+    Raises TokenError when the server has no OAuth client configured; a refresh
+    Google refuses (expired or revoked) raises its own error for the caller.
+    """
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        raise TokenError("Server is missing Google OAuth configuration")
+    credentials = Credentials(
+        token=None,
+        refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=SCOPES,
+    )
+    credentials.refresh(Request())
+    return build("drive", "v3", credentials=credentials)
 
 
 def is_revoked(payload, mcp_state):

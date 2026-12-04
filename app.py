@@ -1653,6 +1653,62 @@ def api_travel_sample():
     return jsonify({"trips": trips})
 
 
+@app.route("/api/travel/share", methods=["POST"])
+def api_travel_share():
+    """A read-only link to one trip, ``{"path"}``, from ``{"trip_id", "share_id"}``.
+
+    The browser puts a fresh share id on the trip (and syncs it) before asking;
+    the link seals the caller's Drive credentials with the trip and that id, so
+    it stays live as the trip changes and stops working once the trip's share id
+    is cleared. A dev server's sample trips are shared without credentials.
+    """
+    link_request = request.get_json(silent=True) or {}
+    trip_id, share_id = link_request.get("trip_id"), link_request.get("share_id")
+    if not isinstance(trip_id, str) or not isinstance(share_id, str) or not trip_id or not share_id:
+        return jsonify({"error": "trip_id and share_id are required"}), HTTPStatus.BAD_REQUEST
+    creds = get_credentials_from_request() or {}
+    if not (creds.get("refresh_token") and creds.get("folder_id")) and not travel_plugin.read_sample():
+        return jsonify({"error": "Sharing needs Google Drive storage: sign in to share a trip"}), HTTPStatus.BAD_REQUEST
+    try:
+        token = mcp_tokens.seal_share(trip_id, share_id, creds.get("refresh_token"), creds.get("folder_id"))
+    except mcp_tokens.TokenError as e:
+        return _error_response(e)
+    # A path, not a URL: behind the proxy only the browser knows the address it used.
+    return jsonify({"path": f"/travel/share/{token}"})
+
+
+@app.route("/travel/share/<token>")
+def travel_share_page(token):
+    """The read-only trip page a share link opens; it loads the trip itself."""
+    return render_template("travel_share.html")
+
+
+@app.route("/api/travel/share/<token>", methods=["GET"])
+def api_travel_shared(token):
+    """The one trip a share link reaches, ``{"trip": {...}}``, read from the owner's
+    Drive. 404 once the link is turned off (or was never valid); 502 when Drive
+    or Google sign-in fails."""
+    gone = jsonify({"error": "This trip is no longer shared."}), HTTPStatus.NOT_FOUND
+    try:
+        link = mcp_tokens.unseal(token, mcp_tokens.SHARE_PREFIX, mcp_tokens.SHARE_FIELDS)
+    except mcp_tokens.TokenError:
+        return gone
+    try:
+        if link.get("refresh_token"):
+            trips = travel_plugin.read_travel(mcp_tokens.drive_service(link["refresh_token"]), link["folder_id"])[
+                "trips"
+            ]
+            trip = travel_plugin.shared_trip(trips, link["trip_id"], link["share_id"])
+        else:  # a dev server's sample trip: the sample file has no share ids
+            trip = next((t for t in travel_plugin.read_sample() or [] if t["id"] == link["trip_id"]), None)
+    except Exception as e:
+        app.logger.warning(f"Shared trip unreachable: {e}")
+        return jsonify({"error": "The trip can't be reached right now."}), HTTPStatus.BAD_GATEWAY
+    if not trip:
+        return gone
+    return jsonify({"trip": trip})
+
+
 @app.route("/api/travel/rates", methods=["GET"])
 def api_travel_rates():
     """Today's ECB reference rates, ``{"date", "rates": {CODE: per EUR}}`` (with

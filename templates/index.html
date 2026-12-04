@@ -371,21 +371,6 @@
         .todo-completed-header:hover { color: var(--text-primary); }
         .todo-notes-preview { font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 400px; }
         /* Travel */
-        /* A row's Type chip is coloured by its type (schema.org's reservation types);
-           its Step chip is outlined in the same colour. */
-        .ev { display: inline-block; font-size: 0.75rem; padding: 0.15rem 0.55rem; border-radius: 999px; font-weight: 600;
-            white-space: nowrap; line-height: 1.35; background: var(--c, #6b7280); color: var(--fg, #fff); }
-        .ty-flight { --c: #1c55b8; } .ty-train { --c: #0f766e; } .ty-bus { --c: #6d28d9; } .ty-boat { --c: #0369a1; }
-        .ty-car { --c: #b45309; } .ty-taxi { --c: #e0b000; --fg: #2b2100; } .ty-lodging { --c: #b3150b; }
-        .ty-food { --c: #ea580c; } .ty-activity { --c: #c4dde6; --fg: #0b3c4d; }
-        /* Status and payer chips are outlined, so they never read as a type. */
-        .ev.st { background: transparent; color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
-        /* A step is filled, one colour for every type: green starts a reservation
-           (Depart, Pick Up, Check In), slate ends it (Arrive, Drop Off, Check Out). */
-        .ev.st.sp-start { background: #15803d; color: #fff; box-shadow: none; }
-        .ev.st.sp-end { background: #475569; color: #fff; box-shadow: none; }
-        .st-idea { --c: #f59e0b; } .st-booked { --c: #60a5fa; } .st-paid { --c: #4ade80; }
-        .st-cancelled { --c: #f87171; } .st-none { --c: var(--bg-tertiary); }
         .travel-card .todo-title { display: flex; justify-content: space-between; gap: 0.5rem; }
         .travel-when { font-size: 0.8rem; color: var(--success); white-space: nowrap; font-weight: 500; }
         .travel-facts {
@@ -524,6 +509,10 @@
         .travel-editor.side input + input { box-shadow: inset 1px 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
         .travel-head-chips { display: inline-flex; gap: 0.35rem; align-items: center; margin-left: 0.35rem; vertical-align: middle; }
         .travel-head-chips button.ev { border: none; cursor: pointer; font-family: inherit; width: auto; }
+        .travel-share { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: -0.25rem 0 0.75rem;
+            padding: 0.6rem 0.75rem; background: var(--bg-secondary); border-radius: 8px; font-size: 0.85rem; }
+        .travel-share input { flex: 1 1 14rem; min-width: 0; font-size: 0.8rem; }
+        .travel-share .travel-sub { flex-basis: 100%; }
         .travel-head-chips button.ev.st-none { color: var(--text-secondary); box-shadow: inset 0 0 0 1.5px var(--text-secondary); opacity: 0.7; }
         .travel-card-open { cursor: default; }
         .travel-card-open .todo-content { flex: 1; min-width: 0; }
@@ -913,6 +902,7 @@
         .social-exact button { white-space: nowrap; min-height: 44px; }
         .social-default-channels label { display: block; cursor: pointer; margin: 0.25rem 0; }
     </style>
+    <link rel="stylesheet" href="{{ asset_url('css/travel.css') }}">
     <script src="{{ asset_url('js/utils.js') }}"></script>
     <script src="{{ asset_url('js/storage.js') }}"></script>
     <script>
@@ -1306,9 +1296,10 @@
                         <div class="travel-sub" id="travel-trip-sub"></div>
                     </div>
                     <div class="travel-head-actions">
-                        <button class="secondary copy-link" onclick="copyCurrentLink(this)">Copy link</button>
+                        <button class="secondary" onclick="shareTrip()" title="A read-only link to this trip">Share</button>
                     </div>
                 </div>
+                <div class="travel-share" id="travel-share" hidden></div>
                 <div class="travel-facts" id="travel-trip-facts"></div>
                 <div class="travel-section-head">
                     <h3>Itinerary</h3>
@@ -9104,7 +9095,7 @@
             destination: 'Destination', status: 'Status', hotel: 'Hotel', room: 'Room',
             hotel_address: 'Hotel address', hotel_confirmation: 'Hotel confirmation', airport: 'Airport',
             parking: 'Parking', flight: 'Flight', rental_car: 'Rental car', purpose: 'Purpose', notes: 'Notes',
-            on_family_calendar: 'Family calendar', date: 'Date', time: 'Time', event: 'Event', city: 'City',
+            on_family_calendar: 'Family calendar', share_id: 'Share link', date: 'Date', time: 'Time', event: 'Event', city: 'City',
             country: 'Country', map: 'Location', reservation: 'Reservation', cost: 'Cost', description: 'Description',
             type: 'Type', step: 'Step', currency: 'Currency'
         };
@@ -9178,15 +9169,6 @@
             }
         }
 
-        function travelCountdown(t, today) {
-            if (!t.start_date) return '';
-            const days = Math.round((new Date(t.start_date) - new Date(today)) / 86400000);
-            if (days > 1) return `in ${days} days`;
-            if (days === 1) return 'tomorrow';
-            if (days === 0) return 'today';
-            return (t.end_date || t.start_date) >= today ? 'traveling' : '';
-        }
-
         // "Mon 01/25", the sheet's date with its weekday
         function travelDay(date) {
             if (!date) return 'No date';
@@ -9254,7 +9236,7 @@
         // edit in place. Nothing else: the trip page has the rest.
         function renderTripCard(t, today) {
             const where = AcquacottaUtils.formatTripDates(t.start_date, t.end_date);
-            const when = tripIsUpcoming(t, today) ? travelCountdown(t, today) : t.status === 'cancelled' ? 'cancelled' : '';
+            const when = tripIsUpcoming(t, today) ? AcquacottaUtils.tripCountdown(t, today) : t.status === 'cancelled' ? 'cancelled' : '';
             return `<div class="todo-item travel-card ${t.status === 'cancelled' ? 'completed' : ''}" onclick="openTrip('${t.id}')">
                 <div class="todo-content">
                     <div class="todo-title"><span>${escapeHtml(t.name)}</span>${when ? `<span class="travel-when">${escapeHtml(when)}</span>` : ''}</div>
@@ -9276,6 +9258,7 @@
             if (!trip) return false;
             travelCurrentTripId = id;
             document.getElementById('travel-history-search').value = '';
+            document.getElementById('travel-share').hidden = true;
             await renderTripDetail();
             setRoute('travel', 'trip', id);
             window.scrollTo(0, 0);
@@ -9296,7 +9279,7 @@
                 onclick="editTripHead(this)">${escapeHtml(text || empty)}</span>`;
             document.getElementById('travel-trip-name').innerHTML = span('name', t.name, 'Name this trip');
             const today = travelToday();
-            const when = tripIsUpcoming(t, today) ? travelCountdown(t, today) : '';
+            const when = tripIsUpcoming(t, today) ? AcquacottaUtils.tripCountdown(t, today) : '';
             const status = Object.keys(TRAVEL_TRIP_STATUSES).map(s => `<option value="${s}" ${s === t.status ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`).join('');
             const onCal = t.on_family_calendar !== false;
             document.getElementById('travel-trip-sub').innerHTML = [
@@ -9307,7 +9290,80 @@
                 ${travelPicker(`ev st ${TRAVEL_TRIP_STATUSES[t.status] || 'st-idea'}`, t.status[0].toUpperCase() + t.status.slice(1),
                     `<select aria-label="Trip status" onchange="saveTripHead({ status: this.value })">${status}</select>`)}
                 <button class="ev st ${onCal ? 'st-booked' : 'st-none'}" onclick="saveTripHead({ on_family_calendar: ${!onCal} })"
-                    title="Whether this trip goes in the family calendar file">${onCal ? 'On family calendar' : 'Not on calendar'}</button></span>`;
+                    title="Whether this trip goes in the family calendar file">${onCal ? 'On family calendar' : 'Not on calendar'}</button>
+                ${t.share_id ? '<button class="ev st st-paid" onclick="shareTrip()" title="This trip has a read-only link">Shared</button>' : ''}</span>`;
+        }
+
+        // Share: a read-only link to the trip, live as it changes. The trip gets a
+        // share id (synced to Drive first, because the link is checked against
+        // it there), then the server seals the link. Stop sharing clears the id,
+        // which turns every link sent so far off.
+        async function shareTrip() {
+            const panel = document.getElementById('travel-share');
+            const say = text => { panel.innerHTML = `<span class="travel-sub">${escapeHtml(text)}</span>`; panel.hidden = false; };
+            const t = await Storage.getTrip(travelCurrentTripId);
+            if (!t) return;
+            say('Making a link…');
+            try {
+                if (!t.share_id) {
+                    await Storage.saveTrip({ ...t, share_id: travelShareId() });
+                    await Storage.syncTravelToCloud();
+                }
+                const { share_id } = await Storage.getTrip(t.id);
+                const body = JSON.stringify({ trip_id: t.id, share_id });
+                const res = authStatus?.logged_in
+                    ? await Storage.authenticatedFetch('/api/travel/share', { method: 'POST', body })
+                    : await fetch('/api/travel/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+                panel.innerHTML = `<input type="text" readonly value="${escapeHtml(location.origin + data.path)}" aria-label="Read-only link" onclick="this.select()">
+                    <button class="secondary" onclick="copyShareLink(this)">Copy</button>
+                    ${navigator.share ? '<button class="secondary" onclick="sendShareLink()">Send…</button>' : ''}
+                    <button class="secondary" onclick="stopSharing(this)">Stop sharing</button>
+                    <span class="travel-sub">Anyone with this link can see the trip, read-only, as it changes.</span>`;
+                renderTripHead(await Storage.getTrip(t.id));
+            } catch (e) {
+                say(`Couldn't make a link: ${e.message}`);
+            }
+        }
+
+        // A v4 UUID from the crypto source; crypto.randomUUID needs https.
+        function travelShareId() {
+            const b = crypto.getRandomValues(new Uint8Array(16));
+            b[6] = (b[6] & 0x0f) | 0x40;
+            b[8] = (b[8] & 0x3f) | 0x80;
+            const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+            return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+        }
+
+        async function copyShareLink(btn) {
+            const input = document.querySelector('#travel-share input');
+            input.select();
+            try {
+                await navigator.clipboard.writeText(input.value);
+                btn.textContent = 'Copied';
+            } catch (e) {
+                btn.textContent = document.execCommand('copy') ? 'Copied' : 'Select and copy';
+            }
+            setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+        }
+
+        async function sendShareLink() {
+            const t = await Storage.getTrip(travelCurrentTripId);
+            const url = document.querySelector('#travel-share input').value;
+            navigator.share({ title: t.name, url }).catch(() => {});  // dismissing the sheet is fine
+        }
+
+        // Two taps, so a stray one doesn't turn off a link someone is using.
+        async function stopSharing(btn) {
+            if (btn.dataset.armed !== '1') {
+                btn.dataset.armed = '1';
+                btn.textContent = 'Turn the link off?';
+                setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Stop sharing'; }, 3000);
+                return;
+            }
+            document.getElementById('travel-share').hidden = true;
+            await saveTripHead({ share_id: '' });
         }
 
         function editTripHead(el) {

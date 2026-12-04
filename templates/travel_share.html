@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- The link is the key to this trip: never index it, never send it on as a referrer. -->
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>Trip - Acquacotta</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ asset_url('css/travel.css') }}">
+    <style>
+        :root {
+            --bg-primary: #1a1a2e; --bg-secondary: #16213e; --bg-tertiary: #0f3460;
+            --text-primary: #eaeaea; --text-secondary: #b0b0b0; --accent: #e94560; --success: #4ecca3;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg-primary); color: var(--text-primary); line-height: 1.4; }
+        main { max-width: 44rem; margin: 0 auto; padding: 1rem 1rem 2rem; }
+        a { color: #7cc4ff; }
+        h1 { font-size: 1.4rem; }
+        .sub { color: var(--text-secondary); font-size: 0.9rem; margin-top: 0.15rem; }
+        .when { color: var(--success); font-weight: 500; }
+        .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.5rem 1rem;
+            background: var(--bg-secondary); border-radius: 8px; padding: 0.75rem 1rem; margin: 1rem 0; }
+        .facts .notes { grid-column: 1 / -1; white-space: pre-wrap; }
+        .label { font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary); }
+        h2 { font-size: 0.95rem; margin: 1.25rem 0 0.4rem; color: var(--text-secondary); }
+        .row { display: flex; gap: 0.75rem; padding: 0.6rem 0; border-top: 1px solid var(--bg-tertiary); }
+        .row.cancelled .what { text-decoration: line-through; opacity: 0.6; }
+        .time { flex: 0 0 3rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; font-size: 0.9rem; }
+        .what { flex: 1; min-width: 0; }
+        .chips { display: flex; gap: 0.3rem; flex-wrap: wrap; margin-bottom: 0.2rem; }
+        .title { font-weight: 500; }
+        .meta, .note { color: var(--text-secondary); font-size: 0.85rem; overflow-wrap: anywhere; }
+        .note { white-space: pre-wrap; }
+        .notice { color: var(--text-secondary); text-align: center; padding: 3rem 1rem; }
+        footer { color: var(--text-secondary); font-size: 0.75rem; text-align: center; margin-top: 2rem; }
+    </style>
+</head>
+<body>
+    <main id="trip"><div class="notice">Loading the trip…</div></main>
+    <script src="{{ asset_url('js/utils.js') }}"></script>
+    <script>
+        // A trip someone shared, read-only. It is read fresh each time it opens,
+        // and the last copy is kept on this device, so it still opens on a plane.
+        const U = AcquacottaUtils;
+        const token = location.pathname.split('/').pop();
+        const KEY = 'acquacotta-shared-trip:' + token.slice(-32);
+        const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const slug = v => v.toLowerCase().replace(/\s+/g, '-');
+        const root = document.getElementById('trip');
+
+        function day(date) {
+            if (!date) return 'No date';
+            return new Date(date + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+        }
+
+        function row(i) {
+            const steps = U.TRAVEL_STEPS[i.type] || [];
+            const chips = [`<span class="ev ty-${slug(i.type)}">${esc(i.type)}</span>`];
+            if (i.step) chips.push(`<span class="ev st ${steps.indexOf(i.step) ? 'sp-end' : 'sp-start'}">${esc(i.step)}</span>`);
+            if (i.status === 'Idea') chips.push('<span class="ev st st-idea">Not booked yet</span>');
+            if (i.status === 'Cancelled') chips.push('<span class="ev st st-cancelled">Cancelled</span>');
+            const place = [i.city, i.country].filter(Boolean).join(', ');
+            const meta = [place && esc(place), i.map && U.linkifyText(i.map), i.reservation && U.linkifyText(i.reservation)].filter(Boolean);
+            return `<div class="row ${i.status === 'Cancelled' ? 'cancelled' : ''}">
+                <div class="time">${esc(i.time)}</div>
+                <div class="what"><div class="chips">${chips.join('')}</div>
+                    ${i.description ? `<div class="title">${U.linkifyText(i.description)}</div>` : ''}
+                    ${meta.length ? `<div class="meta">${meta.join(' · ')}</div>` : ''}
+                    ${i.notes ? `<div class="note">${U.linkifyText(i.notes)}</div>` : ''}</div></div>`;
+        }
+
+        function render(t, savedAt) {
+            document.title = `${t.name} - Acquacotta`;
+            const when = U.tripCountdown(t, U.getTodayString());
+            const sub = [U.formatTripDates(t.start_date, t.end_date), esc(t.destination),
+                when && `<span class="when">${when}</span>`].filter(Boolean).join(' · ');
+            const facts = [['Room', t.room], ['Parking', t.parking]].filter(f => f[1])
+                .map(([k, v]) => `<div><div class="label">${k}</div>${U.linkifyText(v)}</div>`);
+            if (t.notes) facts.push(`<div class="notes"><div class="label">Notes</div>${U.linkifyText(t.notes)}</div>`);
+            let html = '', date;
+            for (const i of t.items) {
+                if (i.date !== date || !html) { date = i.date; html += `<h2>${day(date)}</h2>`; }
+                html += row(i);
+            }
+            root.innerHTML = `<h1>${esc(t.name)}</h1><div class="sub">${sub}</div>
+                ${facts.length ? `<div class="facts">${facts.join('')}</div>` : ''}
+                ${html || '<div class="notice">Nothing on the itinerary yet.</div>'}
+                <footer>Shared read-only from Acquacotta${savedAt ? ` · offline copy from ${new Date(savedAt).toLocaleString()}` : ''}</footer>`;
+        }
+
+        function cached() {
+            try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; }
+        }
+
+        (async () => {
+            let res;
+            try {
+                res = await fetch('/api/travel/share/' + encodeURIComponent(token));
+            } catch (e) { /* offline */ }
+            if (res?.ok) {
+                const { trip } = await res.json();
+                try { localStorage.setItem(KEY, JSON.stringify({ trip, at: Date.now() })); } catch (e) { /* storage full or off */ }
+                return render(trip);
+            }
+            if (res?.status === 404) {
+                try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ }
+                root.innerHTML = '<div class="notice">This trip is no longer shared.</div>';
+                return;
+            }
+            const copy = cached();
+            if (copy) return render(copy.trip, copy.at);
+            root.innerHTML = `<div class="notice">The trip can't be reached right now. Try again in a little while.</div>`;
+        })();
+    </script>
+</body>
+</html>

@@ -18,9 +18,6 @@ import os
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
 
 import discussions_plugin
 import json_google_drive_storage
@@ -32,14 +29,6 @@ import settings_plugin
 import sheets_storage
 import todos_plugin
 import travel_plugin
-
-# OAuth scopes needed to exchange a refresh token for Drive access.
-SCOPES = [
-    "https://www.googleapis.com/auth/drive.file",
-    "https://www.googleapis.com/auth/userinfo.email",
-    "https://www.googleapis.com/auth/userinfo.profile",
-    "openid",
-]
 
 # Register the plugins the MCP server exposes. Drive-backed storage is the MCP
 # backend (tokens carry a folder_id). Pomodoro is a mandatory plugin (its tools are
@@ -75,25 +64,14 @@ mcp = FastMCP(
 
 def _build_drive_service(refresh_token):
     """Exchange a refresh token for a live Google Drive service (nothing persisted)."""
-    client_id = os.environ.get("GOOGLE_CLIENT_ID")
-    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
-    if not client_id or not client_secret:
-        raise ToolError("Server is missing Google OAuth configuration")
-    credentials = Credentials(
-        token=None,
-        refresh_token=refresh_token,
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=client_id,
-        client_secret=client_secret,
-        scopes=SCOPES,
-    )
     try:
-        credentials.refresh(Request())
+        return mcp_tokens.drive_service(refresh_token)
+    except mcp_tokens.TokenError as exc:
+        raise ToolError(str(exc)) from exc
     except Exception as exc:  # surface a clean re-auth hint to the agent
         raise ToolError(
             "Google credentials expired or revoked — re-enable MCP access in Acquacotta to mint a fresh token"
         ) from exc
-    return build("drive", "v3", credentials=credentials)
 
 
 def require_ctx():

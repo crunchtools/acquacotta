@@ -756,6 +756,23 @@
     }
 
     /**
+     * How far off a trip is: "in 12 days", "tomorrow", "today", "traveling"
+     * while it runs, "" once it is over or with no start date.
+     *
+     * @param {object} trip - { start_date, end_date }
+     * @param {string} today - YYYY-MM-DD
+     * @returns {string}
+     */
+    function tripCountdown(trip, today) {
+        if (!trip.start_date) return '';
+        var days = Math.round((new Date(trip.start_date) - new Date(today)) / 86400000);
+        if (days > 1) return 'in ' + days + ' days';
+        if (days === 1) return 'tomorrow';
+        if (days === 0) return 'today';
+        return (trip.end_date || trip.start_date) >= today ? 'traveling' : '';
+    }
+
+    /**
      * A trip's itinerary costs summed per currency, rounded to cents. Cancelled
      * rows don't count.
      *
@@ -803,6 +820,7 @@
         insertInDateOrder: insertInDateOrder,
         revertTrip: revertTrip,
         formatTripDates: formatTripDates,
+        tripCountdown: tripCountdown,
         tripTotals: tripTotals,
         parseTravelCost: parseTravelCost,
         convertTotals: convertTotals,
