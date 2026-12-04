@@ -402,11 +402,8 @@
         .travel-fact > div { word-break: break-word; min-height: 1.4em; line-height: 1.4; }
         .travel-fact.empty > div { color: var(--text-secondary); opacity: 0.6; }
         .travel-fact.wide { grid-column: 1 / -1; }
-        .travel-now { background: var(--bg-secondary); border-radius: 8px; padding: 0.75rem 1rem 0.5rem; margin-bottom: 1rem;
-            border-left: 4px solid var(--accent); }
-        .travel-now-head { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; margin-bottom: 0.25rem; }
-        .travel-now-head a { font-weight: 600; color: var(--text-primary); cursor: pointer; }
-        .travel-now .travel-facts { padding: 0; margin: 0; background: none; }
+        .travel-card-facts { display: flex; gap: 0 1.5rem; background: none; padding: 0; margin: 0.35rem 0 0; }
+        .travel-card-facts .travel-fact { min-width: 7rem; }
         .travel-trip-head { display: flex; align-items: flex-start; gap: 0.75rem; margin-bottom: 1rem; flex-wrap: wrap; }
         .travel-trip-head h3 { margin: 0; }
         .travel-trip-title { flex: 1; min-width: 0; }
@@ -417,7 +414,7 @@
         .travel-section-head .travel-total { color: var(--text-secondary); font-size: 0.875rem; }
         .travel-section-head .travel-section-actions { margin-left: auto; display: flex; gap: 0.5rem; }
         .travel-section-head button { padding: 0.4rem 0.9rem; font-size: 0.875rem; }
-        #travel-trip-pane a, .travel-now a { color: var(--accent); }
+        #travel-trip-pane a { color: var(--accent); }
         /* The table is wider than the app column: it takes the window's width
            (less a gutter) and scrolls sideways inside that. Fixed column widths
            mean nothing moves while a cell is edited. */
@@ -1272,7 +1269,6 @@
                     <button data-filter="past" onclick="selectTravelFilter('past')">Past</button>
                     <button data-filter="all" onclick="selectTravelFilter('all')">All</button>
                 </div>
-                <div class="travel-now" id="travel-now" hidden></div>
                 <div class="todo-toolbar">
                     <button class="primary" onclick="openTripForCreate()">+ Trip</button>
                     <button class="secondary" id="travel-sample-btn" onclick="loadTravelSample()" hidden title="Dev server: add the sample trips">Load sample trip</button>
@@ -9270,25 +9266,6 @@
             return AcquacottaUtils.linkifyText(text || '').replace(/\n/g, '<br>');
         }
 
-        // The trip shown above the list on every visit to the tab: the one under
-        // way, else the next one. Its room, airport and parking edit in place.
-        const TRAVEL_NOW_FACTS = [['room', 'Room'], ['airport', 'Airport'], ['parking', 'Parking'], ['hotel', 'Hotel'], ['flight', 'Flight']];
-
-        function renderTravelNow(trips, today) {
-            const el = document.getElementById('travel-now');
-            const t = trips.filter(x => tripIsUpcoming(x, today) && x.status !== 'cancelled')
-                .sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999'))[0];
-            el.hidden = !t;
-            if (!t) return;
-            const when = travelCountdown(t, today);
-            el.innerHTML = `<div class="travel-now-head">
-                    <a onclick="openTrip('${t.id}')">${escapeHtml(t.name)}</a>
-                    <span class="travel-sub">${escapeHtml(AcquacottaUtils.formatTripDates(t.start_date, t.end_date))}</span>
-                    ${when ? `<span class="travel-when">${escapeHtml(when)}</span>` : ''}
-                </div>
-                <div class="travel-facts">${TRAVEL_NOW_FACTS.map(([f, label]) => travelFactCell(t, f, label)).join('')}</div>`;
-        }
-
         async function loadTravel() {
             document.querySelectorAll('#travel-filter-bar button').forEach(b =>
                 b.classList.toggle('active', b.dataset.filter === travelFilter));
@@ -9298,7 +9275,6 @@
 
             const today = travelToday();
             const all = await Storage.getTrips();
-            renderTravelNow(all, today);
             let trips = all;
             if (travelFilter === 'upcoming') trips = trips.filter(t => tripIsUpcoming(t, today));
             if (travelFilter === 'past') trips = trips.filter(t => !tripIsUpcoming(t, today)).reverse();
@@ -9317,8 +9293,6 @@
         function renderTripCard(t, today) {
             const where = [AcquacottaUtils.formatTripDates(t.start_date, t.end_date), t.destination].filter(Boolean).join(' · ');
             const facts = [];
-            if (t.hotel || t.room) facts.push(`<span>${escapeHtml([t.hotel, t.room && 'Room ' + t.room].filter(Boolean).join(' · '))}</span>`);
-            if (t.airport || t.parking) facts.push(`<span>${escapeHtml(['Parking', t.airport, t.parking].filter(Boolean).join(' '))}</span>`);
             if ((t.items || []).length) facts.push(`<span>${t.items.length} rows</span>`);
             if (t.status !== 'planned') facts.push(`<span class="travel-status">${escapeHtml(t.status)}</span>`);
             const total = travelTotals(t);
@@ -9329,6 +9303,7 @@
                     <div class="todo-title"><span>${escapeHtml(t.name)}</span>${when ? `<span class="travel-when">${escapeHtml(when)}</span>` : ''}</div>
                     ${where ? `<div class="todo-notes-preview">${escapeHtml(where)}</div>` : ''}
                     ${facts.length ? `<div class="todo-meta">${facts.join('')}</div>` : ''}
+                    <div class="travel-facts travel-card-facts">${TRAVEL_FACTS.map(([f, label]) => f === 'notes' ? '' : travelFactCell(t, f, label)).join('')}</div>
                 </div>
             </div>`;
         }
@@ -9358,17 +9333,16 @@
 
         // The trip's General Information, every field editable in place (a tap
         // opens the editor over it). Empty fields show faintly, ready to fill.
-        const TRAVEL_FACTS = [
-            ['hotel', 'Hotel'], ['room', 'Room'], ['hotel_address', 'Hotel address'], ['hotel_confirmation', 'Confirmation'],
-            ['airport', 'Airport'], ['parking', 'Parking'], ['flight', 'Flight'], ['rental_car', 'Rental car'],
-            ['purpose', 'Purpose'], ['trip_map', 'Trip map'], ['notes', 'Notes']
-        ];
+        // Parking carries the airport too ("CLE 3B North"): a trip saved with them
+        // apart shows them together, and the first edit folds them into Parking.
+        const TRAVEL_FACTS = [['room', 'Room'], ['parking', 'Parking'], ['notes', 'Notes']];
+        const travelFactValue = (t, field) => field === 'parking' ? [t.airport, t.parking].filter(Boolean).join(' ') : (t[field] || '');
 
         function travelFactCell(t, field, label) {
-            const v = t[field] || '';
-            const shown = !v ? 'Add' : field === 'trip_map' ? travelMapLink(v) : travelLinkify(v);
+            const v = travelFactValue(t, field);
+            const shown = v ? travelLinkify(v) : 'Add';
             return `<div class="travel-fact ${v ? '' : 'empty'} ${field === 'notes' ? 'wide' : ''}" data-trip="${t.id}" data-field="${field}"
-                onclick="editTripFact(this)"><span>${escapeHtml(label)}</span><div>${shown}</div></div>`;
+                onclick="event.stopPropagation(); editTripFact(this)"><span>${escapeHtml(label)}</span><div>${shown}</div></div>`;
         }
 
         async function renderTripDetail() {
@@ -9397,11 +9371,12 @@
             const t = await Storage.getTrip(el.dataset.trip);
             if (!t) return;
             const field = el.dataset.field;
-            openTravelEditor(el, field === 'notes' || field === 'hotel_address' ? 'text' : 'line', t[field] || '', async (value, step, keep) => {
+            openTravelEditor(el, field === 'notes' ? 'text' : 'line', travelFactValue(t, field), async (value, step, keep) => {
                 const fresh = await Storage.getTrip(t.id);
-                if (keep && fresh && (fresh[field] || '') !== value.trim()) {
+                if (keep && fresh && travelFactValue(fresh, field) !== value.trim()) {
                     try {
-                        await Storage.saveTrip({ ...fresh, [field]: value.trim() });
+                        const fold = field === 'parking' ? { airport: '' } : {};
+                        await Storage.saveTrip({ ...fresh, ...fold, [field]: value.trim() });
                     } catch (e) {
                         alert(e.message);
                     }
