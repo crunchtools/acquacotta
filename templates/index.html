@@ -431,7 +431,7 @@
         .travel-table tr.travel-cancelled td[data-field="description"] { text-decoration: line-through; }
         .travel-table td.travel-date, .travel-table td[data-field="time"] { white-space: nowrap; }
         .travel-table td.travel-cost, .travel-table th.travel-cost { text-align: right; white-space: nowrap; }
-        .travel-table tr.travel-total-row td { font-weight: 600; border-bottom: none; }
+        .travel-table tr.travel-total-row td { font-weight: 600; border-bottom: none; vertical-align: top; }
         .travel-table tr.travel-total-row td.travel-total-detail { font-weight: 400; color: var(--text-secondary); font-size: 0.75rem; }
         .travel-cards-total { text-align: right; font-weight: 600; padding: 0.75rem 0.25rem; }
         .travel-cards-total .sub { font-weight: 400; font-size: 0.75rem; color: var(--text-secondary); }
@@ -483,7 +483,7 @@
         .travel-card-top .ev-pick:empty { width: 5.3rem; }  /* no step: keep Status in its slot */
         .travel-card-top .ev-pick > .ev { display: block; text-align: center; position: relative; padding-left: 0.4rem; padding-right: 0.8rem; }
         .travel-item-card .ev { font-size: 0.7rem; padding-left: 0.3rem; padding-right: 0.3rem; }
-        .travel-item-card .todo-title, .travel-card-top { gap: 0.25rem; }
+        .travel-card-top { gap: 0.25rem; }
         .ev-caret { display: inline-block; margin-left: 0.35rem; border: 0.22rem solid transparent; border-top-color: currentColor;
             border-bottom: 0; vertical-align: middle; opacity: 0.8; }
         select.ev { appearance: none; -webkit-appearance: none; border: none; cursor: pointer; font-family: inherit; padding-right: 1.3rem;
@@ -496,8 +496,12 @@
         .travel-day { font-size: 0.8rem; color: var(--text-secondary); margin: 0.75rem 0 0.25rem; font-weight: 600; display: flex; align-items: center; gap: 0.25rem; }
         .travel-item-card { border-left: 4px solid var(--c, var(--bg-tertiary)); display: flex; gap: 0.5rem; align-items: flex-start; }
         .travel-item-card .travel-drag { padding-top: 0.15rem; }
-        .travel-item-card .todo-title { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; white-space: normal; }
-        .travel-item-card .todo-meta { flex-wrap: wrap; gap: 0.3rem 0.6rem; }
+        .travel-item-card .todo-content { min-width: 0; }
+        .travel-item-card:not(.travel-card-open) { height: 6.4rem; box-sizing: border-box; overflow: hidden; }
+        .travel-card-chips { display: flex; gap: 0.25rem; align-items: center; margin-bottom: 0.2rem; }
+        .travel-card-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
+        .travel-card-title { font-size: 0.95rem; }
+        .travel-card-line.sub, .travel-card-line .sub { font-size: 0.78rem; color: var(--text-secondary); }
         .travel-history { margin-top: 1.5rem; }
         .travel-history > summary { cursor: pointer; color: var(--text-secondary); font-size: 0.875rem; }
         .travel-history input[type="search"] { margin: 0.5rem 0; width: 100%; }
@@ -9227,6 +9231,8 @@
         // Costs in other currencies are totalled in this one, at the trip's rates.
         const TRAVEL_HOME_CURRENCY = 'USD';
         const TRAVEL_RATES_MAX_AGE_MS = 12 * 3600 * 1000;
+        const TRAVEL_RATES_RETRY_MS = 10 * 60 * 1000;  // after a failed fetch, not on every redraw
+        let travelRatesFailedAt = 0;
 
         // The trip's total for the foot of the Cost column: { sum, detail }. With a
         // foreign cost and rates for it, sum is "≈ $2,108.00" and detail
@@ -9251,15 +9257,17 @@
             const over = (t.end_date || t.start_date || '9999') < travelToday();
             const age = t.rates?.fetched_at ? Date.now() - new Date(t.rates.fetched_at) : Infinity;
             if (!foreign || !navigator.onLine || (t.rates && (over || age < TRAVEL_RATES_MAX_AGE_MS))) return;
+            if (Date.now() - travelRatesFailedAt < TRAVEL_RATES_RETRY_MS) return;
             try {
                 const res = await fetch('/api/travel/rates');
-                if (!res.ok) return;
-                const { date, rates } = await res.json();
+                const { date, rates } = res.ok ? await res.json() : {};
+                if (!rates) { travelRatesFailedAt = Date.now(); return; }
                 const fresh = await Storage.getTrip(t.id);
                 if (!fresh) return;
                 await Storage.saveTrip({ ...fresh, rates: { date, rates, fetched_at: new Date().toISOString() } });
                 if (travelCurrentTripId === t.id) renderTripDetail();
             } catch (e) {
+                travelRatesFailedAt = Date.now();
                 console.warn('Exchange rates unavailable; using the trip\'s own:', e.message);
             }
         }
@@ -9524,7 +9532,7 @@
             const costAt = TRAVEL_COLUMNS.findIndex(c => c[0] === 'cost');
             const total = travelTotal(t);
             const totalRow = total.sum ? `<tr class="travel-total-row"><td colspan="${costAt}"></td><td>Total</td>
-                <td class="travel-cost">${escapeHtml(total.sum)}</td>
+                <td class="travel-cost">${total.sum.split(' · ').map(escapeHtml).join('<br>')}</td>
                 <td colspan="${TRAVEL_COLUMNS.length - costAt}" class="travel-total-detail">${escapeHtml(total.detail)}</td></tr>` : '';
             const table = `<div class="travel-table-wrap"><table class="travel-table"><colgroup>${cols}</colgroup>
                 <thead><tr><th></th>${head}<th></th></tr></thead>
@@ -9534,22 +9542,23 @@
                 const head = n === 0 || items[n - 1].date !== i.date
                     ? `<div class="travel-day">${escapeHtml(travelDay(i.date))}</div>` : '';
                 if (travelOpenCard === i.id) return head + renderTravelCardForm(i, handle, del);
-                const where = [i.city, i.country].filter(Boolean).join(', ');
-                const meta = [];
-                if (i.reservation) meta.push(`<span>${travelLinkify(i.reservation)}</span>`);
-                if (i.cost !== null) meta.push(`<span>${escapeHtml(travelMoney(i.cost, i.currency))}</span>`);
-                if (i.map) meta.push(travelMapLink(i.map));
+                // Every card is the same four lines, each cut short with "…": the
+                // chips; what it is; when, where and the booking; cost, location, notes.
+                const line = parts => parts.filter(Boolean).join(' · ') || '&nbsp;';
+                const when = line([i.time && escapeHtml(i.time), escapeHtml([i.city, i.country].filter(Boolean).join(', ')),
+                    i.reservation && travelCellLink(i.reservation)]);
+                const what = line([i.cost !== null && escapeHtml(travelMoney(i.cost, i.currency)),
+                    i.map && travelCellLink(i.map, true), i.notes && travelCellLink(i.notes)]);
                 return `${head}<div class="todo-item travel-item-card ty-${travelSlug(i.type)}" data-row="${i.id}" onclick="openTravelCard('${i.id}')">
                     <div class="travel-drag">${handle(i)}</div>
                     <div class="todo-content">
-                        <div class="todo-title">${i.time ? `<span class="todo-time">${escapeHtml(i.time)}</span>` : ''}
+                        <div class="travel-card-chips">
                             <span class="ev ev-type ty-${travelSlug(i.type)}">${escapeHtml(i.type)}</span>
                             ${i.step ? `<span class="ev ev-step st ty-${travelSlug(i.type)}">${escapeHtml(i.step)}</span>` : '<span class="ev-step"></span>'}
-                            <span class="ev ev-status st st-${travelSlug(i.status)}">${escapeHtml(i.status)}</span>
-                            <span>${escapeHtml(i.description || where || 'Tap to fill in')}</span></div>
-                        ${i.description && where ? `<div class="todo-notes-preview">${escapeHtml(where)}</div>` : ''}
-                        ${meta.length ? `<div class="todo-meta">${meta.join('')}</div>` : ''}
-                        ${i.notes ? `<div class="todo-meta">${travelLinkify(i.notes)}</div>` : ''}
+                            <span class="ev ev-status st st-${travelSlug(i.status)}">${escapeHtml(i.status)}</span></div>
+                        <div class="travel-card-line travel-card-title">${escapeHtml(AcquacottaUtils.splitTravelLink(i.description)[0]) || '<span class="sub">Tap to fill in</span>'}</div>
+                        <div class="travel-card-line sub">${when}</div>
+                        <div class="travel-card-line sub">${what}</div>
                     </div>
                     <div class="travel-del">${del(i)}</div>
                 </div>`;
