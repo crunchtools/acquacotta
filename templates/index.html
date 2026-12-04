@@ -380,7 +380,10 @@
         .ty-food { --c: #ea580c; } .ty-activity { --c: #c4dde6; --fg: #0b3c4d; }
         /* Status and payer chips are outlined, so they never read as a type. */
         .ev.st { background: transparent; color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
-        .ev.st[class*="ty-"] { color: color-mix(in srgb, var(--c) 55%, #fff); }  /* a step, in its type's colour */
+        /* A step is filled, one colour for every type: green starts a reservation
+           (Depart, Pick Up, Check In), slate ends it (Arrive, Drop Off, Check Out). */
+        .ev.st.sp-start { background: #15803d; color: #fff; box-shadow: none; }
+        .ev.st.sp-end { background: #475569; color: #fff; box-shadow: none; }
         .st-idea { --c: #f59e0b; } .st-booked { --c: #60a5fa; } .st-paid { --c: #4ade80; }
         .st-cancelled { --c: #f87171; } .st-none { --c: var(--bg-tertiary); }
         .travel-card .todo-title { display: flex; justify-content: space-between; gap: 0.5rem; }
@@ -9422,7 +9425,7 @@
         // The step chip is outlined in the type's colour; Food and Activity have none.
         function travelStepSelect(i) {
             const steps = AcquacottaUtils.TRAVEL_STEPS[i.type];
-            return steps.length ? travelChoiceSelect(i, 'step', steps, `ty-${travelSlug(i.type)}`) : '';
+            return steps.length ? travelChoiceSelect(i, 'step', steps, steps.indexOf(i.step) ? 'sp-end' : 'sp-start') : '';
         }
 
         function travelChoiceSelect(i, field, choices, cls) {
