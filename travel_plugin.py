@@ -483,12 +483,18 @@ def _item_changes(old_items, new_items):
         for field, value in item.items():
             if before.get(field) != value:
                 changes.append({"path": ["items", item_id, field], "before": before.get(field), "after": value})
-    old_ids = [i["id"] for i in old_items]
-    for pos, item_id in enumerate(old_ids):
-        if item_id not in new_by_id:
-            # "next" is the row it stood before, so an undo puts it back in place.
-            following = next((i for i in old_ids[pos + 1 :] if i in new_by_id), None)
-            changes.append({"path": ["items", item_id], "before": old_by_id[item_id], "after": None, "next": following})
+    # "next" is the surviving row a removed one stood before, so an undo puts it
+    # back in place; one pass from the end finds it for every row.
+    following, survivor = {}, None
+    for item in reversed(old_items):
+        following[item["id"]] = survivor
+        if item["id"] in new_by_id:
+            survivor = item["id"]
+    for item in old_items:
+        if item["id"] not in new_by_id:
+            changes.append(
+                {"path": ["items", item["id"]], "before": item, "after": None, "next": following[item["id"]]}
+            )
     return changes
 
 
@@ -868,6 +874,33 @@ def query_trips(drive_service, folder_id, upcoming=False, q=None):
 def get_trip(drive_service, folder_id, trip_id):
     """The trip ``trip_id`` from the user's travel file in Drive, or None."""
     return next((t for t in read_travel(drive_service, folder_id)["trips"] if t["id"] == trip_id), None)
+
+
+# What a share link shows: the trip's dates, room, parking and notes and its
+# itinerary rows, nothing else (no booking references kept on the trip, no costs,
+# no share id).
+_SHARED_TRIP_FIELDS = ("id", "name", "start_date", "end_date", "destination", "room", "parking", "notes")
+_SHARED_ITEM_FIELDS = (
+    "id",
+    "date",
+    "time",
+    "type",
+    "step",
+    "status",
+    "city",
+    "country",
+    "map",
+    "reservation",
+    "description",
+    "notes",
+)
+
+
+def shared_view(trip):
+    """The part of ``trip`` a share link may show (``_SHARED_TRIP_FIELDS``)."""
+    view = {field: trip.get(field) for field in _SHARED_TRIP_FIELDS}
+    view["items"] = [{field: item.get(field) for field in _SHARED_ITEM_FIELDS} for item in trip.get("items", [])]
+    return view
 
 
 def shared_trip(trips, trip_id, share_id):

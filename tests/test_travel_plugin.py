@@ -526,7 +526,7 @@ class TestShare:
         import mcp_tokens
 
         share_id = str(uuid.uuid4())
-        trip = tp.clean_trip(_trip(share_id=share_id))
+        trip = tp.clean_trip(_trip(share_id=share_id, hotel_confirmation="EXP-1", items=[_item(cost=100)]))
         other = tp.clean_trip(_trip(name="Other"))
         monkeypatch.setattr(mcp_tokens, "drive_service", lambda refresh_token: f"drive:{refresh_token}")
         monkeypatch.setattr(tp, "read_travel", lambda service, folder: {"trips": [trip, other], "history": []})
@@ -555,6 +555,9 @@ class TestShare:
         assert client.get(page).status_code == 200
         got = client.post("/api/travel/shared", json={"token": token})
         assert got.status_code == 200 and got.get_json()["trip"]["name"] == trip["name"]
+        shown = got.get_json()["trip"]
+        assert not {"share_id", "hotel_confirmation", "flight", "rental_car", "rates"} & set(shown)
+        assert shown["items"] and all("cost" not in item for item in shown["items"])
 
     def test_link_dies_with_the_share_id(self, authenticated_session, client, shared, monkeypatch):
         trip, share_id, _ = shared

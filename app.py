@@ -1727,7 +1727,7 @@ def api_travel_shared():
         return jsonify({"error": "The trip can't be reached right now."}), HTTPStatus.BAD_GATEWAY
     if not trip:
         return gone
-    return jsonify({"trip": trip})
+    return jsonify({"trip": travel_plugin.shared_view(trip)})
 
 
 @app.route("/api/travel/rates", methods=["GET"])
