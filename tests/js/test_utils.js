@@ -648,7 +648,7 @@ describe('parseItineraryPaste', function() {
         expect(rows[0].city).toBe('Cleveland');
         expect(rows[0].reservation).toBe('Flight: TBD');
         expect(rows[0].cost).toBe(null);
-        expect(rows[0].status).toBe('To book');
+        expect(rows[0].status).toBe('Idea');
     });
 
     it('should read the new Type and Step columns', function() {
@@ -662,7 +662,8 @@ describe('normalizeTravelItem', function() {
 
     it('should turn the old Event column into a type and step', function() {
         var n = utils.normalizeTravelItem;
-        expect(tss(n({ event: 'Depart', reservation: 'Train/flight: TBD' }))).toBe('Flight/Depart/To book');
+        expect(tss(n({ event: 'Depart', reservation: 'Train/flight: TBD' }))).toBe('Flight/Depart/Idea');
+        expect(n({ type: 'Food', status: 'To book' }).status).toBe('Idea');
         expect(n({ event: 'Arrive', description: 'Train to Brussels' }).type).toBe('Train');
         expect(tss(n({ event: 'Check Out' }))).toBe('Lodging/Check Out/Booked');
         expect(n({ event: 'Return Car' }).step).toBe('Drop Off');

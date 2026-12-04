@@ -555,7 +555,8 @@
         Flight: ['Depart', 'Arrive'], Train: ['Depart', 'Arrive'], Bus: ['Depart', 'Arrive'], Boat: ['Depart', 'Arrive'],
         Car: ['Pick Up', 'Drop Off'], Taxi: ['Pick Up', 'Drop Off'], Lodging: ['Check In', 'Check Out'], Food: [], Activity: []
     };
-    var TRAVEL_STATUSES = ['Idea', 'To book', 'Booked', 'Paid', 'Cancelled'];
+    var TRAVEL_STATUSES = ['Idea', 'Booked', 'Paid', 'Cancelled'];
+    var RETIRED_STATUSES = { 'To book': 'Idea' };
     var LEGACY_EVENTS = {
         'Depart': [null, 'Depart'], 'Arrive': [null, 'Arrive'], 'Check In': ['Lodging', 'Check In'],
         'Check Out': ['Lodging', 'Check Out'], 'Rent Car': ['Car', 'Pick Up'], 'Return Car': ['Car', 'Drop Off'],
@@ -578,12 +579,13 @@
             var mapped = LEGACY_EVENTS[row.event];
             row.type = mapped[0] || (MODE_WORDS.filter(function(m) { return text.indexOf(m[0]) >= 0; })[0] || [0, 'Flight'])[1];
             row.step = mapped[1];
-            row.status = row.status || (text.indexOf('tbd') >= 0 ? 'To book' : 'Booked');
+            row.status = row.status || (text.indexOf('tbd') >= 0 ? 'Idea' : 'Booked');
         }
         ['event', 'confirmation', 'paid_by', 'who', 'tags'].forEach(function(f) { delete row[f]; });
         if (TRAVEL_TYPES.indexOf(row.type) < 0) row.type = 'Activity';
         var steps = TRAVEL_STEPS[row.type];
         if (steps.indexOf(row.step) < 0) row.step = steps[0] || '';
+        row.status = RETIRED_STATUSES[row.status] || row.status;
         if (TRAVEL_STATUSES.indexOf(row.status) < 0) row.status = 'Idea';
         row.currency = /^[A-Z]{3}$/.test(row.currency || '') ? row.currency : 'USD';
         ['country', 'city', 'reservation', 'description', 'notes', 'map', 'time'].forEach(function(f) {

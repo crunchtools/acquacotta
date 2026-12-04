@@ -381,7 +381,7 @@
         /* Status and payer chips are outlined, so they never read as a type. */
         .ev.st { background: transparent; color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
         .ev.st[class*="ty-"] { color: color-mix(in srgb, var(--c) 55%, #fff); }  /* a step, in its type's colour */
-        .st-idea { --c: #9ca3af; } .st-to-book { --c: #f59e0b; } .st-booked { --c: #60a5fa; } .st-paid { --c: #4ade80; }
+        .st-idea { --c: #f59e0b; } .st-booked { --c: #60a5fa; } .st-paid { --c: #4ade80; }
         .st-cancelled { --c: #f87171; } .st-none { --c: var(--bg-tertiary); }
         .travel-card .todo-title { display: flex; justify-content: space-between; gap: 0.5rem; }
         .travel-when { font-size: 0.8rem; color: var(--success); white-space: nowrap; font-weight: 500; }
@@ -410,23 +410,22 @@
         .travel-section-head .travel-section-actions { margin-left: auto; display: flex; gap: 0.5rem; }
         .travel-section-head button { padding: 0.4rem 0.9rem; font-size: 0.875rem; }
         #travel-trip-pane a { color: var(--accent); }
-        /* The table is wider than the app column: it takes the window's width
-           (less a gutter) and scrolls sideways inside that. Fixed column widths
-           mean nothing moves while a cell is edited. */
-        .travel-table-wrap { overflow-x: auto; background: var(--bg-secondary); border-radius: 8px;
-            width: calc(100vw - 2rem); position: relative; left: 50%; transform: translateX(-50%); max-width: 110rem; }
-        .travel-table { border-collapse: collapse; font-size: 0.85rem; table-layout: fixed; width: 100%; min-width: 62rem; }
+        /* The table is the app column's width. Fixed column widths mean nothing
+           moves while a cell is edited; only a narrow window scrolls it sideways. */
+        .travel-table-wrap { overflow-x: auto; background: var(--bg-secondary); border-radius: 8px; }
+        .travel-table { border-collapse: collapse; font-size: 0.82rem; table-layout: fixed; width: 100%; min-width: 60rem; }
         .travel-table th {
-            text-align: left; font-weight: 600; padding: 0.55rem 0.5rem; color: var(--text-secondary);
+            text-align: left; font-weight: 600; padding: 0.55rem 0.4rem; color: var(--text-secondary);
             border-bottom: 2px solid var(--bg-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
-        .travel-table td { padding: 0.5rem; vertical-align: middle; line-height: 1.4; border-bottom: 1px solid var(--bg-tertiary);
+        .travel-table td { padding: 0.5rem 0.4rem; vertical-align: middle; line-height: 1.4; border-bottom: 1px solid var(--bg-tertiary);
             position: relative; overflow-wrap: break-word; }
         /* Every row is two lines tall; longer text is clipped to two lines and shows
            whole in the editor a click opens over it. */
         .travel-table tr.travel-row > td { height: 3.4rem; padding-top: 0.25rem; padding-bottom: 0.25rem; }
         .travel-table .tc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-        .travel-table td.travel-day-cell { white-space: nowrap; color: var(--text-secondary); }
+        .travel-table td.travel-day-cell { white-space: nowrap; color: var(--text-secondary); overflow: hidden; }
+        .travel-table .travel-add-day { padding: 0 0.15rem; }
         .travel-table tr.travel-row:hover td { background: color-mix(in srgb, var(--bg-tertiary) 55%, transparent); }
         .travel-table tr.travel-new-day td { border-top: 2px solid var(--bg-tertiary); }
         .travel-table tr.travel-cancelled td:not(.travel-drag) { opacity: 0.5; }
@@ -436,7 +435,8 @@
         .travel-table tr.travel-total-row td { font-weight: 600; border-bottom: none; }
         .travel-table td.travel-cell { cursor: text; }
         .travel-table td.travel-cell:hover { box-shadow: inset 0 0 0 1px var(--bg-tertiary); }
-        .travel-table td.travel-chip-cell { padding-left: 0.35rem; padding-right: 0.35rem; }
+        .travel-table td.travel-chip-cell { padding-left: 0.2rem; padding-right: 0.2rem; }
+        .travel-table .tc .sub { color: var(--text-secondary); font-size: 0.75rem; }
         .travel-drag, .travel-del { color: var(--text-secondary); text-align: center; }
         .travel-drag { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; font-size: 1rem; }
         .travel-drag button, .travel-del button, .travel-add-day {
@@ -467,8 +467,8 @@
         .ev-pick:focus-within > .ev { outline: 2px solid var(--accent); outline-offset: 1px; }
         /* In the table every chip fills its column, so a column of chips lines up. */
         .travel-chip-cell .ev-pick { display: block; }
-        .travel-chip-cell .ev-pick > .ev { display: block; width: 100%; text-align: center; position: relative; padding-left: 0.9rem; padding-right: 0.9rem; }
-        .travel-chip-cell .ev-caret, .travel-card-top .ev-caret { position: absolute; right: 0.45rem; top: 50%; margin: -0.1rem 0 0; }
+        .travel-chip-cell .ev-pick > .ev { display: block; width: 100%; text-align: center; position: relative; padding-left: 0.5rem; padding-right: 0.8rem; font-size: 0.72rem; }
+        .travel-chip-cell .ev-caret, .travel-card-top .ev-caret { position: absolute; right: 0.4rem; top: 50%; margin: -0.1rem 0 0; }
         /* On a phone card the chips have fixed widths too, so the cards line up. */
         .travel-item-card .ev-type, .travel-card-top .ev-pick:nth-child(1) > .ev { width: 4.9rem; }
         .travel-item-card .ev-step, .travel-card-top .ev-pick:nth-child(2) > .ev { width: 5.3rem; }
@@ -9384,12 +9384,13 @@
         // other cells open an editor floating over the cell (see openTravelEditor),
         // so nothing in the table moves. On a phone a card opens its fields.
         // Table columns: field, header, kind of editor, width (rem). Description
-        // and Notes have none: they share what the window has left.
+        // and Notes have none: they share what is left. Date carries the time
+        // under it and Place the country under the city, each edited as a pair.
         const TRAVEL_COLUMNS = [
-            ['date', 'Date', 'date', 3.4], ['day', 'Day', 'day', 3.2], ['time', 'Time', 'time', 3.8],
-            ['type', 'Type', 'type', 6.4], ['step', 'Step', 'step', 7.2], ['status', 'Status', 'status', 6.8],
-            ['country', 'Country', 'line', 6.6], ['city', 'City', 'line', 5.6], ['map', 'Map', 'line', 6.4],
-            ['reservation', 'Reservation', 'text', 8], ['cost', 'Cost', 'cost', 5.4],
+            ['date', 'Date', 'when', 3.3], ['day', 'Day', 'day', 3.5],
+            ['type', 'Type', 'type', 5.5], ['step', 'Step', 'step', 6.2], ['status', 'Status', 'status', 5.2],
+            ['city', 'Place', 'place', 6.4], ['map', 'Map', 'line', 6],
+            ['reservation', 'Reservation', 'text', 6.8], ['cost', 'Cost', 'cost', 4.6],
             ['description', 'Description', 'text', null], ['notes', 'Notes', 'text', null]
         ];
         let travelOpenCard = null;  // the phone card showing its fields
@@ -9421,8 +9422,12 @@
         const travelStatusSelect = i => travelChoiceSelect(i, 'status', AcquacottaUtils.TRAVEL_STATUSES, `st-${travelSlug(i.status)}`);
 
         // What a cell shows when it is not being edited
-        function travelCellView(i, field) {
-            if (field === 'date') return i.date ? escapeHtml(`${i.date.slice(5, 7)}/${i.date.slice(8, 10)}`) : 'No date';
+        function travelCellView(i, field, first = true) {
+            if (field === 'date') {
+                const day = i.date ? escapeHtml(`${i.date.slice(5, 7)}/${i.date.slice(8, 10)}`) : 'No date';
+                return (first ? day : '') + (i.time ? `<div class="sub">${escapeHtml(i.time)}</div>` : '');
+            }
+            if (field === 'city') return escapeHtml(i.city) + (i.country ? `<div class="sub">${escapeHtml(i.country)}</div>` : '');
             if (field === 'day') return i.date ? escapeHtml(new Date(i.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'short' })) : '';
             if (field === 'cost') return escapeHtml(travelMoney(i.cost, i.currency));
             if (['notes', 'description', 'reservation'].includes(field)) return travelLinkify(i[field]);
@@ -9451,8 +9456,8 @@
                         return `<td class="travel-day-cell">${first ? `${travelCellView(i, 'day')} ${addOnDay(i.date)}` : ''}</td>`;
                     }
                     const cls = { date: 'travel-date', cost: 'travel-cost' }[field] || '';
-                    // A day's first row shows its date; the rest leave it blank, as the sheet does.
-                    const view = field === 'date' && !first ? '' : travelCellView(i, field);
+                    // A day's first row shows its date; the rest only a time, as the sheet does.
+                    const view = travelCellView(i, field, first);
                     const tip = ['reservation', 'description', 'notes', 'map'].includes(field) && i[field] ? ` title="${escapeHtml(i[field])}"` : '';
                     return `<td class="travel-cell ${cls}" data-item="${i.id}" data-field="${field}" data-kind="${kind}"${tip} onclick="editTravelCell(this)"><div class="tc">${view}</div></td>`;
                 }).join('');
@@ -9548,17 +9553,24 @@
             box.className = 'travel-editor';
             const multi = kind === 'text';
             const input = document.createElement(multi ? 'textarea' : 'input');
-            if (kind === 'date' || kind === 'time') input.type = kind;
+            if (kind === 'date' || kind === 'time' || kind === 'when') input.type = kind === 'when' ? 'date' : kind;
+            if (kind === 'place') { input.placeholder = 'City'; input.style.width = '50%'; }
             if (kind === 'cost') { input.type = 'number'; input.step = '0.01'; input.inputMode = 'decimal'; input.style.width = '100%'; }
             if (kind === 'line') input.style.width = '100%';
             input.value = value ?? '';
             box.appendChild(input);
-            let currency = null;
+            // A pair: cost and its currency, a date and its time, a city and its country.
+            let second = null;
             if (kind === 'cost') {
-                currency = document.createElement('select');
-                for (const c of new Set([extra.currency || 'USD', 'USD', 'EUR', 'GBP', 'CHF', 'CAD', 'JPY'])) currency.add(new Option(c, c, false, c === extra.currency));
-                box.appendChild(currency);
+                second = document.createElement('select');
+                for (const c of new Set([extra.currency || 'USD', 'USD', 'EUR', 'GBP', 'CHF', 'CAD', 'JPY'])) second.add(new Option(c, c, false, c === extra.currency));
+            } else if (kind === 'when' || kind === 'place') {
+                second = document.createElement('input');
+                second.type = kind === 'when' ? 'time' : 'text';
+                second.value = extra.second || '';
+                if (kind === 'place') { second.placeholder = 'Country'; second.style.width = '50%'; }
             }
+            if (second) box.appendChild(second);
             if (multi || kind === 'line') {
                 const hint = document.createElement('div');
                 hint.className = 'travel-editor-hint';
@@ -9570,7 +9582,7 @@
                 if (done) return;
                 done = true;
                 document.removeEventListener('pointerdown', outside, true);
-                const v = kind === 'cost' ? { cost: input.value, currency: currency.value } : input.value;
+                const v = second ? [input.value, second.value] : input.value;
                 save(keep ? v : null, step, keep);
             };
             const outside = e => { if (!box.contains(e.target)) finish(true); };
@@ -9578,7 +9590,7 @@
             box.addEventListener('keydown', e => {
                 if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
                 else if (e.key === 'Enter' && !(multi && e.shiftKey)) { e.preventDefault(); finish(true); }
-                else if (e.key === 'Tab' && !(e.target === input && currency && !e.shiftKey)) { e.preventDefault(); finish(true, e.shiftKey ? -1 : 1); }
+                else if (e.key === 'Tab' && !(second && (e.target === input) !== e.shiftKey)) { e.preventDefault(); finish(true, e.shiftKey ? -1 : 1); }
             });
             box.addEventListener('click', e => e.stopPropagation());
             input.addEventListener('input', grow);
@@ -9597,17 +9609,17 @@
             const item = t?.items.find(i => i.id === td.dataset.item);
             if (!item) return;
             const field = td.dataset.field;
-            openTravelEditor(td, td.dataset.kind, field === 'cost' ? item.cost : item[field], async (value, step, keep) => {
+            // The second half of a pair cell (see TRAVEL_COLUMNS)
+            const pair = { cost: 'currency', date: 'time', city: 'country' }[field];
+            openTravelEditor(td, td.dataset.kind, item[field], async (value, step, keep) => {
                 if (keep) {
-                    if (field === 'cost') {
-                        await saveTravelFields(item.id, { cost: value.cost === '' ? null : Number(value.cost), currency: value.currency }, { render: false });
-                    } else {
-                        await saveTravelFields(item.id, { [field]: field === 'date' ? (value || null) : value.trim() }, { render: false });
-                    }
+                    const [a, b] = pair ? value : [value];
+                    const first = field === 'cost' ? (a === '' ? null : Number(a)) : field === 'date' ? (a || null) : a.trim();
+                    await saveTravelFields(item.id, pair ? { [field]: first, [pair]: b.trim() } : { [field]: first }, { render: false });
                 }
                 await renderTripDetail();
                 if (step) openNextTravelCell(item.id, field, step);
-            }, { currency: item.currency });
+            }, { currency: item.currency, second: pair ? item[pair] : '' });
         }
 
         function openNextTravelCell(itemId, field, step) {

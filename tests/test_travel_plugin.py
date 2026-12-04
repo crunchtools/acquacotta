@@ -96,8 +96,8 @@ class TestValidation:
     @pytest.mark.parametrize(
         ("event", "reservation", "expected"),
         [
-            ("Depart", "Flight: TBD", ("Flight", "Depart", "To book")),
-            ("Depart", "Train/flight: TBD", ("Flight", "Depart", "To book")),
+            ("Depart", "Flight: TBD", ("Flight", "Depart", "Idea")),
+            ("Depart", "Train/flight: TBD", ("Flight", "Depart", "Idea")),
             ("Arrive", "Train 9312", ("Train", "Arrive", "Booked")),
             ("Check Out", "", ("Lodging", "Check Out", "Booked")),
             ("Rent Car", "Hertz", ("Car", "Pick Up", "Booked")),
@@ -108,6 +108,9 @@ class TestValidation:
         clean = tp.clean_item(_item(event=event, reservation=reservation))
         assert (clean["type"], clean["step"], clean["status"]) == expected
         assert "event" not in clean
+
+    def test_clean_item_retires_to_book(self):
+        assert tp.clean_item({"id": str(uuid.uuid4()), "status": "To book"})["status"] == "Idea"
 
     def test_clean_item_defaults_steps(self):
         clean = tp.clean_item({"id": str(uuid.uuid4()), "type": "Lodging", "who": ["Scott"]})

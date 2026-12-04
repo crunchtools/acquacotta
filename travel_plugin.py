@@ -69,7 +69,8 @@ STEPS = {
     "Food": (),
     "Activity": (),
 }
-ITEM_STATUSES = ("Idea", "To book", "Booked", "Paid", "Cancelled")
+ITEM_STATUSES = ("Idea", "Booked", "Paid", "Cancelled")
+_RETIRED_STATUSES = {"To book": "Idea"}
 # The first spreadsheet's Event column, and what each becomes (see _from_event).
 LEGACY_EVENTS = {
     "Depart": (None, "Depart"),
@@ -223,7 +224,7 @@ def _from_event(item):
     text = f"{item.get('reservation') or ''} {item.get('description') or ''}".lower()
     if kind is None:
         kind = next((mode for word, mode in _MODE_WORDS if word in text), "Flight")
-    status = item.get("status") or ("To book" if "tbd" in text else "Booked")
+    status = item.get("status") or ("Idea" if "tbd" in text else "Booked")
     return kind, step, status
 
 
@@ -256,7 +257,7 @@ def clean_item(item):
         "time": _clean_time(item.get("time")),
         "type": kind,
         "step": _clean_step(kind, step),
-        "status": _clean_choice(status, ITEM_STATUSES, "status", "Idea"),
+        "status": _clean_choice(_RETIRED_STATUSES.get(status, status), ITEM_STATUSES, "status", "Idea"),
         # A place to look up (GVA, CERN, ULB Solbosch) or a link; the UI turns a
         # place into a map search and only ever links http(s).
         "map": _clean_text(item.get("map"), "map").strip(),
@@ -1077,7 +1078,7 @@ def register_mcp_tools(mcp, require_ctx):
                 Train, Bus, Boat), Pick Up or Drop Off (Car, Taxi), Check In or
                 Check Out (Lodging); none for Food and Activity. A booking is
                 usually two rows, one per step.
-            status: Idea, To book, Booked, Paid or Cancelled.
+            status: Idea, Booked, Paid or Cancelled.
             city, country: Where.
             time: Local time as HH:MM (24-hour), or "".
             map: The place to look up on a map (an airport code, a venue) or a link.
