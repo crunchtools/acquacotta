@@ -407,7 +407,6 @@
         .travel-trip-head .travel-head-actions { display: flex; gap: 0.5rem; }
         .travel-section-head { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.5rem; flex-wrap: wrap; }
         .travel-section-head h3 { margin: 0; font-size: 1rem; }
-        .travel-section-head .travel-total { color: var(--text-secondary); font-size: 0.875rem; }
         .travel-section-head .travel-section-actions { margin-left: auto; display: flex; gap: 0.5rem; }
         .travel-section-head button { padding: 0.4rem 0.9rem; font-size: 0.875rem; }
         #travel-trip-pane a { color: var(--accent); }
@@ -433,6 +432,9 @@
         .travel-table td.travel-date, .travel-table td[data-field="time"] { white-space: nowrap; }
         .travel-table td.travel-cost, .travel-table th.travel-cost { text-align: right; white-space: nowrap; }
         .travel-table tr.travel-total-row td { font-weight: 600; border-bottom: none; }
+        .travel-table tr.travel-total-row td.travel-total-detail { font-weight: 400; color: var(--text-secondary); font-size: 0.75rem; }
+        .travel-cards-total { text-align: right; font-weight: 600; padding: 0.75rem 0.25rem; }
+        .travel-cards-total .sub { font-weight: 400; font-size: 0.75rem; color: var(--text-secondary); }
         .travel-table td.travel-cell { cursor: text; }
         .travel-table td.travel-cell:hover { box-shadow: inset 0 0 0 1px var(--bg-tertiary); }
         .travel-table td.travel-chip-cell { padding-left: 0.2rem; padding-right: 0.2rem; }
@@ -1296,7 +1298,6 @@
                 <div class="travel-facts" id="travel-trip-facts"></div>
                 <div class="travel-section-head">
                     <h3>Itinerary</h3>
-                    <span class="travel-total" id="travel-trip-total"></span>
                     <div class="travel-section-actions">
                         <button class="secondary" onclick="openPasteRows()" title="Paste rows copied from a trip spreadsheet">Paste rows</button>
                         <button class="primary" onclick="addTravelRow()">+ Row</button>
@@ -9227,17 +9228,18 @@
         const TRAVEL_HOME_CURRENCY = 'USD';
         const TRAVEL_RATES_MAX_AGE_MS = 12 * 3600 * 1000;
 
-        // "Total ≈ $2,108.00 ($1,470.00 + €580.00) · ECB rates of Dec 3": with a
-        // foreign cost and rates for it; else the per-currency sums.
-        function travelTotalLabel(t) {
+        // The trip's total for the foot of the Cost column: { sum, detail }. With a
+        // foreign cost and rates for it, sum is "≈ $2,108.00" and detail
+        // "$1,470.00 + €580.00 at ECB rates of Dec 3"; else sum is the
+        // per-currency sums and detail is empty.
+        function travelTotal(t) {
             const totals = AcquacottaUtils.tripTotals(t);
             const parts = travelTotals(t);
-            if (!parts) return '';
             const foreign = Object.keys(totals).some(c => c !== TRAVEL_HOME_CURRENCY);
             const sum = foreign ? AcquacottaUtils.convertTotals(totals, t.rates?.rates, TRAVEL_HOME_CURRENCY) : null;
-            if (sum === null) return `Total ${parts}`;
-            const asOf = t.rates.date ? ` · ECB rates of ${AcquacottaUtils.formatTripDates(t.rates.date).replace(/, \d{4}$/, '')}` : '';
-            return `Total ≈ ${travelMoney(sum, TRAVEL_HOME_CURRENCY)} (${parts.replace(/ · /g, ' + ')})${asOf}`;
+            if (sum === null) return { sum: parts, detail: '' };
+            const asOf = t.rates.date ? ` at ECB rates of ${AcquacottaUtils.formatTripDates(t.rates.date).replace(/, \d{4}$/, '')}` : '';
+            return { sum: `≈ ${travelMoney(sum, TRAVEL_HOME_CURRENCY)}`, detail: parts.replace(/ · /g, ' + ') + asOf };
         }
 
         // A trip with foreign costs fetches rates when it has none, or while it is
@@ -9256,7 +9258,7 @@
                 const fresh = await Storage.getTrip(t.id);
                 if (!fresh) return;
                 await Storage.saveTrip({ ...fresh, rates: { date, rates, fetched_at: new Date().toISOString() } });
-                if (travelCurrentTripId === t.id) document.getElementById('travel-trip-total').textContent = travelTotalLabel({ ...fresh, rates: { date, rates } });
+                if (travelCurrentTripId === t.id) renderTripDetail();
             } catch (e) {
                 console.warn('Exchange rates unavailable; using the trip\'s own:', e.message);
             }
@@ -9300,7 +9302,9 @@
             const href = url || (mapSearch && text ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(text) : '');
             const arrow = href ? ` <a class="travel-out" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"
                 onclick="event.stopPropagation()" title="${escapeHtml(href)}">&#8599;</a>` : '';
-            return escapeHtml(text || (url ? 'link' : '')) + arrow;
+            let site = '';
+            try { site = url ? new URL(url).hostname.replace(/^www\./, '') : ''; } catch (e) { site = 'link'; }
+            return escapeHtml(text || site) + arrow;
         }
 
         // Text with its links clickable: a bare https:// URL, or [label](https://...).
@@ -9398,7 +9402,6 @@
             factsEl.innerHTML = TRAVEL_FACTS.map(([f, label]) => travelFactCell(t, f, label)).join('');
             factsEl.hidden = false;
 
-            document.getElementById('travel-trip-total').textContent = travelTotalLabel(t);
             refreshTravelRates(t);
             document.getElementById('travel-itinerary').innerHTML = renderItinerary(t);
             await renderTripHistory(t.id);
@@ -9444,7 +9447,7 @@
             ['city', 'Place', 'place', 6.4], ['date', 'Date', 'when', 3.3], ['day', 'Day', 'day', 3.5],
             ['type', 'Type', 'type', 5.5], ['step', 'Step', 'step', 6.2], ['status', 'Status', 'status', 5.2],
             ['map', 'Location', 'line', 6],
-            ['reservation', 'Reservation', 'text', 6.8], ['cost', 'Cost', 'cost', 4.6],
+            ['reservation', 'Reservation', 'text', 6.8], ['cost', 'Cost', 'cost', 5.8],
             ['description', 'Description', 'text', null], ['notes', 'Notes', 'text', null]
         ];
         let travelOpenCard = null;  // the phone card showing its fields
@@ -9519,12 +9522,13 @@
             const cols = `<col style="width: 2rem">${TRAVEL_COLUMNS.map(c => c[3] ? `<col style="width: ${c[3]}rem">` : '<col>').join('')}<col style="width: 2.2rem">`;
             const head = TRAVEL_COLUMNS.map(([field, label]) => `<th class="${field === 'cost' ? 'travel-cost' : ''}">${label}</th>`).join('');
             const costAt = TRAVEL_COLUMNS.findIndex(c => c[0] === 'cost');
+            const total = travelTotal(t);
+            const totalRow = total.sum ? `<tr class="travel-total-row"><td colspan="${costAt}"></td><td>Total</td>
+                <td class="travel-cost">${escapeHtml(total.sum)}</td>
+                <td colspan="${TRAVEL_COLUMNS.length - costAt}" class="travel-total-detail">${escapeHtml(total.detail)}</td></tr>` : '';
             const table = `<div class="travel-table-wrap"><table class="travel-table"><colgroup>${cols}</colgroup>
                 <thead><tr><th></th>${head}<th></th></tr></thead>
-                <tbody>${rows}
-                    <tr class="travel-total-row"><td colspan="${costAt}"></td><td>Total</td><td class="travel-cost">${escapeHtml(travelTotals(t))}</td>
-                        <td colspan="${TRAVEL_COLUMNS.length - costAt}"></td></tr>
-                </tbody></table></div>`;
+                <tbody>${rows}${totalRow}</tbody></table></div>`;
 
             const cards = items.map((i, n) => {
                 const head = n === 0 || items[n - 1].date !== i.date
@@ -9550,7 +9554,9 @@
                     <div class="travel-del">${del(i)}</div>
                 </div>`;
             }).join('');
-            return table + `<div class="travel-cards">${cards}</div>`;
+            const cardsTotal = total.sum ? `<div class="travel-cards-total">Total ${escapeHtml(total.sum)}
+                ${total.detail ? `<div class="sub">${escapeHtml(total.detail)}</div>` : ''}</div>` : '';
+            return table + `<div class="travel-cards">${cards}${cardsTotal}</div>`;
         }
 
         // A phone card opened in place: the chips as pickers, every other field an
