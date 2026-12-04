@@ -448,17 +448,34 @@ class TestRates:
         with pytest.raises(ValueError):
             tp.parse_ecb_rates("<html>maintenance</html>")
 
+    def test_a_dev_server_never_calls_the_ecb(self, monkeypatch):
+        monkeypatch.delenv(tp.RATES_ENV, raising=False)
+        monkeypatch.setenv("FLASK_ENV", "development")
+
+        def get(url, timeout, stream):
+            raise AssertionError("a dev server reached the ECB")
+
+        with pytest.raises(ValueError):
+            tp.ecb_rates(get)
+
     def test_ecb_rates_are_cached(self, monkeypatch):
+        monkeypatch.delenv("FLASK_ENV", raising=False)
+        monkeypatch.delenv(tp.RATES_ENV, raising=False)
         monkeypatch.setattr(tp, "_rates_cache", {})
         calls = []
 
+        ecb = self.ECB
+
         class Resp:
-            text = self.ECB
+            class raw:
+                @staticmethod
+                def read(limit, decode_content):
+                    return ecb.encode()[:limit]
 
             def raise_for_status(self):
                 pass
 
-        def get(url, timeout):
+        def get(url, timeout, stream):
             calls.append(url)
             return Resp()
 
@@ -663,3 +680,42 @@ def test_undoing_a_row_removal_puts_it_back_in_place():
     entry = {"action": "update", "trip_id": old["id"], "changes": changes}
     [restored] = tp.revert_entry([new], entry)
     assert [i["time"] for i in restored["items"]] == ["08:00", "09:00", "10:00"]
+
+
+def test_ics_text_turns_carriage_returns_into_escaped_newlines():
+    trip = tp.clean_trip(_trip(name="Trip\rBEGIN:VEVENT\r\nSUMMARY:injected"))
+    ics = tp.build_ics([trip])
+    assert "\rBEGIN" not in ics and "\nSUMMARY:injected" not in ics
+    assert "Trip\\nBEGIN:VEVENT\\nSUMMARY:injected" in ics
+
+
+def test_an_oversized_rates_file_is_refused(monkeypatch):
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    monkeypatch.delenv(tp.RATES_ENV, raising=False)
+    monkeypatch.setattr(tp, "_rates_cache", {})
+
+    class Resp:
+        class raw:
+            @staticmethod
+            def read(limit, decode_content):
+                return b"x" * limit
+
+        def raise_for_status(self):
+            pass
+
+    with pytest.raises(ValueError):
+        tp.ecb_rates(lambda url, timeout, stream: Resp())
+
+
+def test_undo_refuses_to_drop_later_edits():
+    old = tp.clean_trip(_trip())
+    row = tp.clean_item(_item())
+    added = {**old, "items": [row]}
+    [(_, _, changes)] = tp.diff_trips([old], [added])
+    edited = {**added, "items": [{**row, "city": "Paris"}]}
+    with pytest.raises(ValueError):
+        tp.revert_entry([edited], {"action": "update", "trip_id": old["id"], "changes": changes})
+    renamed = {**old, "name": "Renamed"}
+    with pytest.raises(ValueError):
+        tp.revert_entry([renamed], {"action": "create", "trip_id": old["id"], "snapshot": old})
+    assert tp.revert_entry([old], {"action": "create", "trip_id": old["id"], "snapshot": old}) == []

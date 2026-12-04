@@ -312,6 +312,7 @@ def clean_trip(trip):
 ECB_RATES_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 _RATES_TTL = timedelta(hours=6)
 _RATES_TIMEOUT_S = 10
+_RATES_MAX_BYTES = 64 * 1024  # the daily file is about 2 KB; anything far bigger is not it
 _MAX_RATES = 60
 _ECB_TIME_RE = re.compile(r"time=['\"](\d{4}-\d{2}-\d{2})['\"]")
 _ECB_RATE_RE = re.compile(r"currency=['\"]([A-Z]{3})['\"]\s+rate=['\"]([0-9.]+)['\"]")
@@ -334,7 +335,10 @@ def parse_ecb_rates(xml):
 
 def ecb_rates(get=requests.get):
     """Today's reference rates, cached for _RATES_TTL. Raises ValueError (or a
-    requests error) when they can't be had and nothing is cached."""
+    requests error) when they can't be had and nothing is cached.
+
+    A dev server reads TRAVEL_RATES_FILE or has none: it never calls the ECB,
+    because a dev site reaches nothing outside itself (constitution K5)."""
     path = os.environ.get(RATES_ENV, "").strip()
     if path:
         try:
@@ -342,14 +346,22 @@ def ecb_rates(get=requests.get):
         except (OSError, json.JSONDecodeError) as exc:
             raise ValueError(f"{RATES_ENV} is not a readable JSON file") from exc
         return {"date": value.get("date"), "rates": value.get("rates"), "source": "sample"}
+    if os.environ.get("FLASK_ENV") == "development":
+        raise ValueError(f"a dev server has rates only from {RATES_ENV}")
     now = datetime.now(timezone.utc)
-    if _rates_cache.get("at") and now - _rates_cache["at"] < _RATES_TTL:
-        return _rates_cache["value"]
-    resp = get(ECB_RATES_URL, timeout=_RATES_TIMEOUT_S)
+    if not _rates_cache.get("at") or now - _rates_cache["at"] >= _RATES_TTL:
+        _rates_cache.update(at=now, value=parse_ecb_rates(_download_ecb(get)))
+    return _rates_cache["value"]
+
+
+def _download_ecb(get):
+    """The ECB's daily file as text, read no further than _RATES_MAX_BYTES (K1)."""
+    resp = get(ECB_RATES_URL, timeout=_RATES_TIMEOUT_S, stream=True)
     resp.raise_for_status()
-    value = parse_ecb_rates(resp.text)
-    _rates_cache.update(at=now, value=value)
-    return value
+    body = resp.raw.read(_RATES_MAX_BYTES + 1, decode_content=True)
+    if len(body) > _RATES_MAX_BYTES:
+        raise ValueError("the ECB rates file is larger than expected")
+    return body.decode("utf-8", "replace")
 
 
 def _clean_rates(value):
@@ -730,12 +742,13 @@ def _revert_field(record, field, before, after):
     return True
 
 
-def _revert_row(trip, item_id, before, following=None):
-    """An added row (``before`` None) is removed; a removed one is put back where
-    it was, before ``following``, or in date order when that row is gone too."""
+def _revert_row(trip, item_id, before, after, following=None):
+    """An added row (``before`` None) is removed while it is still as added; a
+    removed one is put back where it was, before ``following``, or in date order
+    when that row is gone too."""
     items = trip["items"]
     item = _find(items, item_id)
-    if before is None and item is not None:
+    if before is None and item is not None and item == after:
         items.remove(item)
         return True
     if before is not None and item is None:
@@ -756,19 +769,23 @@ def _revert_change(trip, change):
     if path[0] != "items":
         return _revert_field(trip, path[0], before, after)
     if len(path) == _ROW_PATH:
-        return _revert_row(trip, path[1], before, change.get("next"))
+        return _revert_row(trip, path[1], before, after, change.get("next"))
     return _revert_field(_find(trip["items"], path[1]), path[2], before, after)
 
 
 def revert_entry(trips, entry):
     """The trips with one history entry undone (a new list); raises ValueError when it
-    cannot be: a field changed again since, or the trip it names is gone or back."""
+    cannot be: a field changed again since, the trip it names is gone or back, or a
+    created trip has been edited since."""
     trips = copy.deepcopy(trips)
     trip = _find(trips, entry.get("trip_id"))
     action = entry.get("action")
     if action == "create":
         if trip is None:
             raise ValueError("that trip is already deleted")
+        created = entry.get("snapshot") or {}
+        if _tracked(trip) != _tracked(created) or trip["items"] != created.get("items"):
+            raise ValueError("that trip was edited since; undo the later changes first")
         trips.remove(trip)
         return trips
     if action == "delete":
@@ -923,6 +940,9 @@ def remove_item(drive_service, folder_id, trip_id, item_id):
 
 
 def _ics_text(value):
+    # A carriage return is a line break to some clients, so every line ending
+    # becomes an escaped newline and no field can start a property of its own.
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
     return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 

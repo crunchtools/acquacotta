@@ -259,3 +259,9 @@ check = "copy_paste_detection"
 path = "timer_sync_plugin.py"
 justification = "validate_timer and travel_plugin.revert_entry share only a run of guard clauses (look a value up, check it, raise ValueError, return). One validates a timer payload, the other undoes a history entry on a list of trips; there is no shared logic to extract."
 classification = "gourmand_bug"
+
+[[exceptions]]
+check = "hidden_env_config"
+path = "travel_plugin.py"
+justification = "TRAVEL_SAMPLE_FILE and TRAVEL_RATES_FILE are documented in acquacotta.env.example as dev-server-only inputs. FLASK_ENV is documented in CLAUDE.md as above; here it keeps a dev server from calling the ECB, because a dev site reaches nothing outside itself (constitution K5)."
+classification = "by_design"

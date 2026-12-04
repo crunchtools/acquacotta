@@ -537,7 +537,7 @@
                 if (ok) t[p[0]] = c.before;
             } else if (p.length === 2) {
                 var row = find(p[1]);
-                ok = c.before === null ? !!row : !row;
+                ok = c.before === null ? !!row && same(row, c.after) : !row;
                 var anchor = c.next ? find(c.next) : null;
                 if (ok && c.before === null) t.items.splice(t.items.indexOf(row), 1);
                 else if (ok && anchor) t.items.splice(t.items.indexOf(anchor), 0, JSON.parse(JSON.stringify(c.before)));
