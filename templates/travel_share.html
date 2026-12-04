@@ -46,7 +46,7 @@
         // A trip someone shared, read-only. It is read fresh each time it opens,
         // and the last copy is kept on this device, so it still opens on a plane.
         const U = AcquacottaUtils;
-        const token = location.pathname.split('/').pop();
+        const token = decodeURIComponent(location.hash.slice(1));
         const KEY = 'acquacotta-shared-trip:' + token.slice(-32);
         const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const slug = v => v.toLowerCase().replace(/\s+/g, '-');
@@ -99,7 +99,9 @@
         (async () => {
             let res;
             try {
-                res = await fetch('/api/travel/share/' + encodeURIComponent(token));
+                res = await fetch('/api/travel/shared', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token })
+                });
             } catch (e) { /* offline */ }
             if (res?.ok) {
                 const { trip } = await res.json();

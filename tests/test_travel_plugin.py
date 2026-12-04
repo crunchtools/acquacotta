@@ -524,11 +524,11 @@ class TestShare:
         trip, share_id, _ = shared
         res = authenticated_session.post("/api/travel/share", json={"trip_id": trip["id"], "share_id": share_id})
         path = res.get_json()["path"]
-        assert res.status_code == 200 and path.startswith("/travel/share/aqs_v1.")
-        token = path.rsplit("/", 1)[1]
+        assert res.status_code == 200 and path.startswith("/travel/shared#aqs_v1.")
+        page, token = path.split("#")
         assert "fake-refresh-token" not in token  # sealed, not encoded
-        assert client.get(path).status_code == 200
-        got = client.get(f"/api/travel/share/{token}")
+        assert client.get(page).status_code == 200
+        got = client.post("/api/travel/shared", json={"token": token})
         assert got.status_code == 200 and got.get_json()["trip"]["name"] == trip["name"]
 
     def test_link_dies_with_the_share_id(self, authenticated_session, client, shared, monkeypatch):
@@ -536,27 +536,28 @@ class TestShare:
         token = (
             authenticated_session.post("/api/travel/share", json={"trip_id": trip["id"], "share_id": share_id})
             .get_json()["path"]
-            .rsplit("/", 1)[1]
+            .split("#")[1]
         )
         stopped = {**trip, "share_id": ""}
         monkeypatch.setattr(tp, "read_travel", lambda service, folder: {"trips": [stopped], "history": []})
-        assert client.get(f"/api/travel/share/{token}").status_code == 404
+        assert client.post("/api/travel/shared", json={"token": token}).status_code == 404
 
     def test_a_link_reaches_only_its_trip(self, authenticated_session, client, shared):
         _, share_id, other = shared
         token = (
             authenticated_session.post("/api/travel/share", json={"trip_id": other["id"], "share_id": share_id})
             .get_json()["path"]
-            .rsplit("/", 1)[1]
+            .split("#")[1]
         )
-        assert client.get(f"/api/travel/share/{token}").status_code == 404
+        assert client.post("/api/travel/shared", json={"token": token}).status_code == 404
 
     def test_tampered_or_mcp_tokens_are_refused(self, client):
         import mcp_tokens
 
-        assert client.get("/api/travel/share/aqs_v1.junk").status_code == 404
+        assert client.post("/api/travel/shared", json={"token": "aqs_v1.junk"}).status_code == 404
+        assert client.post("/api/travel/shared", json={}).status_code == 404
         mcp = mcp_tokens.seal("x@example.com", "rt", "folder")
-        assert client.get(f"/api/travel/share/{mcp}").status_code == 404
+        assert client.post("/api/travel/shared", json={"token": mcp}).status_code == 404
 
     def test_sharing_needs_drive_storage(self, client, monkeypatch):
         monkeypatch.delenv(tp.SAMPLE_ENV, raising=False)
@@ -568,7 +569,7 @@ class TestShare:
         token = (
             authenticated_session.post("/api/travel/share", json={"trip_id": trip["id"], "share_id": share_id})
             .get_json()["path"]
-            .rsplit("/", 1)[1]
+            .split("#")[1]
         )
 
         def refused(refresh_token):
@@ -577,7 +578,7 @@ class TestShare:
         import mcp_tokens
 
         monkeypatch.setattr(mcp_tokens, "drive_service", refused)
-        assert client.get(f"/api/travel/share/{token}").status_code == 502
+        assert client.post("/api/travel/shared", json={"token": token}).status_code == 502
 
 
 def test_update_trip_sets_the_trip_map(store):
@@ -652,3 +653,13 @@ class TestTravelRoutes:
         assert res.status_code == 200 and res.mimetype == "text/calendar"
         assert b"BEGIN:VCALENDAR" in res.data
         assert client.post("/api/travel/calendar.ics", json={"trips": [{"id": "x"}]}).status_code == 400
+
+
+def test_undoing_a_row_removal_puts_it_back_in_place():
+    rows = [_item(time=t) for t in ("08:00", "09:00", "10:00")]
+    old = tp.clean_trip(_trip(items=rows))
+    new = {**old, "items": [old["items"][0], old["items"][2]]}
+    [(_, _, changes)] = tp.diff_trips([old], [new])
+    entry = {"action": "update", "trip_id": old["id"], "changes": changes}
+    [restored] = tp.revert_entry([new], entry)
+    assert [i["time"] for i in restored["items"]] == ["08:00", "09:00", "10:00"]

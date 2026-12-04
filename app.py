@@ -1675,23 +1675,29 @@ def api_travel_share():
     except mcp_tokens.TokenError as e:
         return _error_response(e)
     # A path, not a URL: behind the proxy only the browser knows the address it used.
-    return jsonify({"path": f"/travel/share/{token}"})
+    # The token rides in the fragment, which browsers never send, so no request
+    # line (and no access log) ever carries it.
+    return jsonify({"path": f"/travel/shared#{token}"})
 
 
-@app.route("/travel/share/<token>")
-def travel_share_page(token):
-    """The read-only trip page a share link opens; it loads the trip itself."""
+@app.route("/travel/shared")
+def travel_share_page():
+    """The read-only trip page a share link opens; it posts the link's token to
+    /api/travel/shared for the trip."""
     return render_template("travel_share.html")
 
 
-@app.route("/api/travel/share/<token>", methods=["GET"])
-def api_travel_shared(token):
-    """The one trip a share link reaches, ``{"trip": {...}}``, read from the owner's
-    Drive. 404 once the link is turned off (or was never valid); 502 when Drive
-    or Google sign-in fails."""
+@app.route("/api/travel/shared", methods=["POST"])
+def api_travel_shared():
+    """The one trip a share link reaches, from ``{"token"}``: ``{"trip": {...}}``,
+    read from the owner's Drive. 404 once the link is turned off (or was never
+    valid); 502 when Drive or Google sign-in fails."""
     gone = jsonify({"error": "This trip is no longer shared."}), HTTPStatus.NOT_FOUND
+    token = (request.get_json(silent=True) or {}).get("token")
     try:
-        link = mcp_tokens.unseal(token, mcp_tokens.SHARE_PREFIX, mcp_tokens.SHARE_FIELDS)
+        link = mcp_tokens.unseal(
+            token if isinstance(token, str) else "", mcp_tokens.SHARE_PREFIX, mcp_tokens.SHARE_FIELDS
+        )
     except mcp_tokens.TokenError:
         return gone
     try:

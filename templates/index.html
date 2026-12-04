@@ -9179,17 +9179,6 @@
         const travelSlug = v => (v || '').toLowerCase().replace(/\s+/g, '-');
         const travelTypeLabel = i => i.step ? `${i.type} · ${i.step}` : i.type;
 
-        // A Map cell is a place to look up (GVA, ULB Solbosch) or a link of its own.
-        function travelMapLink(place) {
-            if (!place) return '';
-            if (AcquacottaUtils.splitTravelLink(place)[1]) return travelLinkify(place);
-            const own = discussionSafeUrl(place);
-            const href = own && /^https?:/i.test(place) ? own
-                : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place);
-            const label = own && /^https?:/i.test(place) ? 'map' : place;
-            return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(label)}</a>`;
-        }
-
         // A table cell's text with its link as a small ↗ beside it, so a click on
         // the text edits it and only the arrow leaves the page. A Map place with no
         // link of its own gets a map search.

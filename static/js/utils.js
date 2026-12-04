@@ -478,8 +478,11 @@
                 if (!same(old[f], item[f])) changes.push({ path: ['items', item.id, f], before: old[f] ?? null, after: item[f] });
             });
         });
-        (before.items || []).forEach(function(i) {
-            if (!newIds[i.id]) changes.push({ path: ['items', i.id], before: i, after: null });
+        (before.items || []).forEach(function(i, pos, all) {
+            if (newIds[i.id]) return;
+            // `next` is the row it stood before, so an undo puts it back in place.
+            var following = all.slice(pos + 1).filter(function(j) { return newIds[j.id]; })[0];
+            changes.push({ path: ['items', i.id], before: i, after: null, next: following ? following.id : null });
         });
         var oldOrder = (before.items || []).map(function(i) { return i.id; }).filter(function(id) { return newIds[id]; });
         var shared = {};
@@ -535,7 +538,9 @@
             } else if (p.length === 2) {
                 var row = find(p[1]);
                 ok = c.before === null ? !!row : !row;
+                var anchor = c.next ? find(c.next) : null;
                 if (ok && c.before === null) t.items.splice(t.items.indexOf(row), 1);
+                else if (ok && anchor) t.items.splice(t.items.indexOf(anchor), 0, JSON.parse(JSON.stringify(c.before)));
                 else if (ok) insertInDateOrder(t.items, JSON.parse(JSON.stringify(c.before)));
             } else {
                 var item = find(p[1]);
@@ -701,7 +706,12 @@
     function parseTravelDate(text, near) {
         var t = (text || '').trim();
         if (!t) return null;
-        if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+        // A date that round-trips is real: Feb 30 or month 13 is not.
+        var real = function(iso) {
+            var d = new Date(iso + 'T00:00:00Z');
+            return !isNaN(d) && d.toISOString().slice(0, 10) === iso ? iso : undefined;
+        };
+        if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return real(t);
         var m = /^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2}|\d{4}))?$/.exec(t);
         if (!m) return undefined;
         var pad = function(v) { return String(v).padStart(2, '0'); };
@@ -712,8 +722,7 @@
             var dist = function(d) { return Math.abs(new Date(d) - new Date(near)); };
             [base - 1, base + 1].forEach(function(y) { if (dist(make(y)) < dist(make(year))) year = y; });
         }
-        var d = new Date(make(year) + 'T00:00:00Z');
-        return isNaN(d) || d.getUTCDate() !== Number(m[2]) ? undefined : make(year);
+        return real(make(year));
     }
 
     /**

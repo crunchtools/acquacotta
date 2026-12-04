@@ -453,9 +453,12 @@ def _item_changes(old_items, new_items):
         for field, value in item.items():
             if before.get(field) != value:
                 changes.append({"path": ["items", item_id, field], "before": before.get(field), "after": value})
-    for item_id, item in old_by_id.items():
+    old_ids = [i["id"] for i in old_items]
+    for pos, item_id in enumerate(old_ids):
         if item_id not in new_by_id:
-            changes.append({"path": ["items", item_id], "before": item, "after": None})
+            # "next" is the row it stood before, so an undo puts it back in place.
+            following = next((i for i in old_ids[pos + 1 :] if i in new_by_id), None)
+            changes.append({"path": ["items", item_id], "before": old_by_id[item_id], "after": None, "next": following})
     return changes
 
 
@@ -727,14 +730,20 @@ def _revert_field(record, field, before, after):
     return True
 
 
-def _revert_row(trip, item_id, before):
-    """An added row (``before`` None) is removed; a removed one is put back."""
-    item = _find(trip["items"], item_id)
+def _revert_row(trip, item_id, before, following=None):
+    """An added row (``before`` None) is removed; a removed one is put back where
+    it was, before ``following``, or in date order when that row is gone too."""
+    items = trip["items"]
+    item = _find(items, item_id)
     if before is None and item is not None:
-        trip["items"].remove(item)
+        items.remove(item)
         return True
     if before is not None and item is None:
-        insert_in_date_order(trip["items"], clean_item(before))
+        anchor = _find(items, following) if following else None
+        if anchor is None:
+            insert_in_date_order(items, clean_item(before))
+        else:
+            items.insert(items.index(anchor), clean_item(before))
         return True
     return False
 
@@ -747,7 +756,7 @@ def _revert_change(trip, change):
     if path[0] != "items":
         return _revert_field(trip, path[0], before, after)
     if len(path) == _ROW_PATH:
-        return _revert_row(trip, path[1], before)
+        return _revert_row(trip, path[1], before, change.get("next"))
     return _revert_field(_find(trip["items"], path[1]), path[2], before, after)
 
 

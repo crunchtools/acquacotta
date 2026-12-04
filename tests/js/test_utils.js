@@ -574,7 +574,7 @@ describe('diffTrip', function() {
         var changes = utils.diffTrip(trip, Object.assign({}, trip, { items: [added] }));
         expect(changes).toEqual([
             { path: ['items', 'i2'], before: null, after: added },
-            { path: ['items', 'i1'], before: item, after: null }
+            { path: ['items', 'i1'], before: item, after: null, next: null }
         ]);
     });
 
@@ -657,6 +657,25 @@ describe('linkifyText', function() {
 
     it('should never link anything but http(s)', function() {
         expect(utils.linkifyText('[x](javascript:alert(1))').indexOf('<a')).toBe(-1);
+    });
+});
+
+describe('parseTravelDate impossible dates', function() {
+    it('should refuse a date that does not exist', function() {
+        expect(utils.parseTravelDate('2027-02-30')).toBe(undefined);
+        expect(utils.parseTravelDate('13/01/2027')).toBe(undefined);
+        expect(utils.parseTravelDate('2/30', '2027-01-01')).toBe(undefined);
+        expect(utils.parseTravelDate('2/28', '2027-01-01')).toBe('2027-02-28');
+        expect(utils.parseTravelDate('2028-02-29')).toBe('2028-02-29');
+    });
+});
+
+describe('revertTrip row position', function() {
+    it('should put a removed row back where it stood', function() {
+        var a = { id: 'a', date: '2027-04-22' }, b = { id: 'b', date: '2027-04-22' }, c = { id: 'c', date: '2027-04-22' };
+        var before = { id: 't', name: 'T', items: [a, b, c] }, after = { id: 't', name: 'T', items: [a, c] };
+        var undone = utils.revertTrip(after, { changes: utils.diffTrip(before, after) });
+        expect(undone.trip.items.map(function(i) { return i.id; }).join('')).toBe('abc');
     });
 });
 
