@@ -2214,11 +2214,11 @@
         // push carries it). Throws when the push failed.
         _pushDocument: async function(kind) {
             const { route, stores, merged } = DOCUMENTS[kind];
+            const writes = this._writes[kind];
             const res = await authenticatedFetch(route);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const cloud = await res.json();
             const base = await getFromStore(STORES.SYNC_STATUS, `base_${kind}`);
-            const writes = this._writes[kind];
             const doc = {};
             const deltas = [];
             for (const [field, store] of Object.entries(stores)) {

@@ -472,6 +472,44 @@ test('a push after a reload merges with a newer cloud copy instead of replacing 
     assert.deepEqual((await todoTitles(page)).sort(), ['added by an agent', 'made offline']);
 });
 
+test('a merge keeps an edit over the other side\'s delete, and this device\'s edit over the cloud\'s', async ({ page }) => {
+    for (const title of ['both edit', 'edited here, deleted there', 'deleted here, edited there']) await createTodo(page, title);
+    await fireOnly(page);
+    const byTitle = Object.fromEntries((await page.evaluate(() => Storage.getTodos())).map(t => [t.title, t.id]));
+    await goOffline(page);
+    await page.evaluate(id => Storage.updateTodo(id, { notes: 'mine' }), byTitle['both edit']);
+    await page.evaluate(id => Storage.updateTodo(id, { notes: 'mine' }), byTitle['edited here, deleted there']);
+    await page.evaluate(id => Storage.deleteTodo(id), byTitle['deleted here, edited there']);
+
+    await reload(page, { before: () => {
+        const doc = __net.cloud.todos;
+        doc.todos = doc.todos.filter(t => t.title !== 'edited here, deleted there');
+        for (const t of doc.todos) t.notes = 'theirs';
+    } });
+    await pushed(page, 'todo');
+    const notes = page => page.evaluate(async () => Object.fromEntries((await Storage.getTodos()).map(t => [t.title, t.notes])));
+    const expected = { 'both edit': 'mine', 'edited here, deleted there': 'mine', 'deleted here, edited there': 'theirs' };
+    assert.deepEqual(await notes(page), expected);
+    assert.deepEqual(await page.evaluate(() => Object.fromEntries(__net.cloud.todos.todos.map(t => [t.title, t.notes]))), expected);
+});
+
+test('an edit made while a push reads the cloud copy is kept and goes in the next push', async ({ page }) => {
+    await createTodo(page, 'first');
+    await page.evaluate(r => __net.hold(r), POLL);
+    const { timers } = await state(page);
+    await page.evaluate(id => { window.__push = __timers.fire(id); }, timers[0].id);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POLL);
+    // The cloud gains a to-do the read will bring back; the edit lands before it does.
+    await page.evaluate(() => __net.cloud.todos.todos.push({ id: 'agent-1', title: 'added by an agent', status: 'pending' }));
+    await createTodo(page, 'second');
+    await page.evaluate(r => { __net.release(r); return window.__push; }, POLL);
+    assert.equal(await page.evaluate(r => __net.count(r), SYNC), 0, 'the stale merge is dropped, not pushed');
+    assert.deepEqual((await todoTitles(page)).sort(), ['first', 'second']);
+    await fireOnly(page);
+    assert.deepEqual(await cloudTitles(page), ['added by an agent', 'first', 'second']);
+    assert.deepEqual((await todoTitles(page)).sort(), ['added by an agent', 'first', 'second']);
+});
+
 const HISTORY = 'GET /api/rt/ticket/7/history';
 const contents = history => (history || []).map(t => t.content);
 
