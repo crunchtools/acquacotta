@@ -2379,6 +2379,8 @@
             try {
                 const res = await authenticatedFetch('/api/todos/sync');
                 if (!res.ok) return false;
+                // An edit may have started while the request was in flight
+                if (this._todoSyncPending) return false;
                 const payload = await res.json();
                 const remoteTodos = payload.todos || [];
                 const remoteLists = payload.lists || [];
@@ -2387,22 +2389,18 @@
 
                 const localTodos = await getAllFromStore(STORES.TODOS);
                 const localLists = await getAllFromStore(STORES.TODO_LISTS);
+                // Final guard: a local edit may have landed during the reads above
+                if (this._todoSyncPending) return false;
                 const remoteTodoIds = new Set(remoteTodos.map(t => t.id));
                 const remoteListIds = new Set(remoteLists.map(l => l.id));
-                for (const t of localTodos) {
-                    if (remoteTodoIds.has(t.id)) continue;
-                    sameAccount(generation);
-                    await deleteFromStore(STORES.TODOS, t.id);
-                }
-                for (const l of localLists) {
-                    if (remoteListIds.has(l.id)) continue;
-                    sameAccount(generation);
-                    await deleteFromStore(STORES.TODO_LISTS, l.id);
-                }
                 sameAccount(generation);
-                await bulkPut({ [STORES.TODOS]: remoteTodos, [STORES.TODO_LISTS]: remoteLists });
-                sameAccount(generation);
-                await this._saveBase('todo', payload);
+                // Same tick as the guard, so an edit's own write lands after these
+                await Promise.all([
+                    bulkDelete(STORES.TODOS, localTodos.filter(t => !remoteTodoIds.has(t.id)).map(t => t.id)),
+                    bulkDelete(STORES.TODO_LISTS, localLists.filter(l => !remoteListIds.has(l.id)).map(l => l.id)),
+                    bulkPut({ [STORES.TODOS]: remoteTodos, [STORES.TODO_LISTS]: remoteLists }),
+                    this._saveBase('todo', payload),
+                ]);
                 this._lastTodoSignature = sig;
                 return true;
             } catch (e) {

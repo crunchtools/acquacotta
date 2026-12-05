@@ -162,6 +162,21 @@ test('a poll with nothing pending reconciles local todos to the cloud copy', asy
     assert.deepEqual(await todoTitles(page), []);
 });
 
+test('a poll skips an edit made while its fetch was in flight', async ({ page }) => {
+    await createTodo(page, 'synced');
+    await fireOnly(page);
+    await page.evaluate(r => {
+        __net.respond(r, 200, { todos: [{ id: 'c1', title: 'cloud', status: 'pending' }], lists: [] });
+        __net.hold(r);
+        window.__poll = Storage.refreshTodosFromCloudIfChanged();
+    }, POLL);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POLL);
+    await createTodo(page, 'edited during the poll');
+    await page.evaluate(r => __net.release(r), POLL);
+    assert.equal(await page.evaluate(() => window.__poll), false);
+    assert.deepEqual((await todoTitles(page)).sort(), ['edited during the poll', 'synced']);
+});
+
 test('the startup cloud load skips an edit made on the cached list while it was in flight', async ({ page }) => {
     // The cached list paints before this lands (#300), so the user can edit first.
     await page.evaluate(r => {
