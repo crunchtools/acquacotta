@@ -1223,6 +1223,16 @@ test('loadTodos refreshes the type dropdowns; the cache paint leaves that to the
     assert.deepEqual(refreshes, [1, 1]);
 });
 
+test('a sync landing under an open add dialog keeps the list it chose', TWO_LISTS, async ({ page }) => {
+    const chosen = await page.evaluate(async () => {
+        await openTodoForCreate();
+        document.getElementById('todo-edit-list').value = 'pro';
+        await loadTodos();
+        return document.getElementById('todo-edit-list').value;
+    });
+    assert.equal(chosen, 'pro');
+});
+
 test('a phone card colours its step chip by start and end, like the table', {}, async ({ page }) => {
     const steps = await page.evaluate(() => {
         const item = (step, type) => ({ id: step, date: '2026-12-06', type, step, status: 'Paid' });

@@ -2957,6 +2957,8 @@
         //     paint(): render from IndexedDB only, never the network
         //     sync():  (optional) pull the cloud copy and re-render; started once
         //              auth is known, never awaited by the first paint
+        //     edits:   (optional) the Storage kind whose edits wait for sync()'s
+        //              cloud load, so one made on the painted cache isn't lost
         //   }
         const PLUGIN_TABS = {};
 
@@ -6740,12 +6742,12 @@
         function escTodo(s) { return escapeHtml(s); }
 
         PLUGIN_TABS.todos = {
-            // An empty cache waits for the cloud: loadTodos would seed a "General"
-            // list that the cloud copy then has to fight. The type dropdowns ask
-            // the network, so they refresh in sync() instead.
-            paint: async () => { if ((await Storage.getTodoLists()).length) await loadTodos({ refreshTypes: false }); },
+            edits: 'todo',
+            // The type dropdowns ask the network, so they refresh in sync() instead.
+            paint: () => loadTodos({ refreshTypes: false }),
             sync: async () => {
-                if (authStatus.logged_in) await Storage.loadTodosFromCloud();
+                // Signed out it answers false at once, which opens the edits up.
+                await Storage.loadTodosFromCloud();
                 await loadTodos();
                 if (!authStatus.logged_in) return;
                 await Storage.seedTodoSignature();
@@ -6757,10 +6759,10 @@
             const lists = await Storage.getTodoLists();
             const todos = await Storage.getTodos();
 
-            // Ensure at least one list exists
-            if (lists.length === 0) {
+            // Ensure at least one list exists, once the cloud copy is known to have none
+            if (lists.length === 0 && Storage.canSeedTodos()) {
                 await Storage.createTodoList({ name: 'General' });
-                return loadTodos();
+                return loadTodos({ refreshTypes });
             }
 
             // A remembered list may have been deleted since, here or elsewhere
@@ -6837,9 +6839,11 @@
                 compContainer.style.display = 'none';
             }
 
-            // Populate edit modal list dropdown
+            // Populate edit modal list dropdown, keeping the list an open dialog chose
             const editListSelect = document.getElementById('todo-edit-list');
+            const chosenList = editListSelect.value;
             editListSelect.innerHTML = lists.map(l => `<option value="${l.id}">${escTodo(l.name)}</option>`).join('');
+            if (lists.some(l => l.id === chosenList)) editListSelect.value = chosenList;
 
             // Refresh type dropdowns so todo items are current (asks /api/plugins)
             if (refreshTypes) await populateTypeDropdowns();
@@ -8751,10 +8755,11 @@
         }
 
         PLUGIN_TABS.discussions = {
+            edits: 'discussion',
             paint: () => loadDiscussions(),
             sync: async () => {
-                if (!authStatus.logged_in) return;
                 await Storage.loadDiscussionsFromCloud();
+                if (!authStatus.logged_in) return;
                 await loadDiscussions();
                 await Storage.seedDiscussionSignature();
                 startDiscussionAutoRefresh();
@@ -9237,10 +9242,11 @@
         }
 
         PLUGIN_TABS.travel = {
+            edits: 'travel',
             paint: () => loadTravel(),
             sync: async () => {
-                if (!authStatus.logged_in) return;
                 await Storage.loadTravelFromCloud();
+                if (!authStatus.logged_in) return;
                 await loadTravel();
                 await Storage.seedTravelSignature();
                 startTravelAutoRefresh();
@@ -10133,6 +10139,7 @@
             // user's own plugin_state_<id> setting (spec 008). Until /api/plugins
             // answers, the last session's list decides which tabs show.
             try { updateExtensionTabs(await Storage.getCached(SUBTAB_STORE, PLUGIN_LIST_KEY)); } catch (e) { /* first load */ }
+            Storage.holdEditsUntilFirstLoad(Object.values(PLUGIN_TABS).map(tab => tab.edits).filter(Boolean));
             await Promise.all([loadWeeklyOverview(), eachPluginTab('paint')]);
 
             // Phase 2: network. Each plugin's cloud copy loads in the background as
