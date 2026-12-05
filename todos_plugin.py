@@ -30,7 +30,12 @@ PLUGIN_METADATA = {
 TODOS_FILE = "data.json"
 PLUGIN_FOLDER = "plugins/todos"
 
-_EMPTY_DATA: dict[str, list[Any]] = {"todos": [], "lists": []}
+
+def _empty_doc() -> dict[str, list[Any]]:
+    """A fresh empty document. Never share one instance: the helpers append to the
+    inner lists in place, so a shared dict would leak one user's records into the
+    next user's empty document in the same process."""
+    return {"todos": [], "lists": []}
 
 
 def _ensure_plugin_folder(t, folder_id):
@@ -67,12 +72,12 @@ def _parse_todos(content):
     try:
         todos_data = json.loads(content)
         if not isinstance(todos_data, dict):
-            return dict(_EMPTY_DATA)
+            return _empty_doc()
         todos_data.setdefault("todos", [])
         todos_data.setdefault("lists", [])
         return todos_data
     except (json.JSONDecodeError, TypeError):
-        return dict(_EMPTY_DATA)
+        return _empty_doc()
 
 
 def read_todos_versioned(drive_service, folder_id):

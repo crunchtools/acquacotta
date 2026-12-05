@@ -391,3 +391,31 @@ class TestMcpHelperRacingSyncPost:
         monkeypatch.setattr(todos_plugin, "write_todos", lambda *a, **k: pytest.fail("must not write"))
         assert todos_plugin.remove_todo(None, "root", "missing") is False
         assert todos_plugin.modify_todo(None, "root", "missing", {"title": "x"}) is None
+
+
+class TestEmptyDocumentIsPerUser:
+    """A user with no stored file gets a fresh empty document, never a shared one."""
+
+    @pytest.fixture
+    def per_user_drive(self, monkeypatch):
+        """A fake Drive with one set of files per user (root folder id)."""
+        drives: dict[str, dict] = {}
+
+        class PerUserTransport(FakeDriveTransport):
+            @property
+            def files(self):
+                return drives.setdefault(self.folder_id, {})
+
+        for plugin in (todos_plugin, discussions_plugin):
+            monkeypatch.setattr(plugin, "_ensure_plugin_folder", lambda t, folder_id: folder_id)
+            monkeypatch.setattr(plugin, "GoogleDriveTransport", PerUserTransport)
+        return drives
+
+    def test_a_todo_one_user_adds_does_not_reach_another(self, per_user_drive):
+        todos_plugin.add_list(None, "alice", "Alice's list")
+        todos_plugin.add_todo(None, "alice", "Alice's todo")
+        assert todos_plugin.read_todos(None, "bob") == {"todos": [], "lists": []}
+
+    def test_a_discussion_one_user_adds_does_not_reach_another(self, per_user_drive):
+        discussions_plugin.add_discussion(None, "alice", "Alice's topic")
+        assert discussions_plugin.read_discussions(None, "bob")["discussions"] == []

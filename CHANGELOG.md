@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows
   longer overwrites a save from the browser that lands while the agent is writing. The
   agent's write now only goes over the copy it read; when that copy has changed it reads
   again and re-applies its change on top, up to three times, so both edits are kept.
+- A to-do or list an agent added for a user with no saved To-do file could show up for
+  the next such user served by the same process. Each user now starts from their own
+  empty document.
 
 ## [2.42.0] - 2026-12-05
 
