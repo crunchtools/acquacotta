@@ -474,12 +474,12 @@
         return failed;
     }
 
-    // A record as text with its keys sorted, so equal records compare equal.
     // True when a Todos or Discussions document holds no records in any collection.
     function isEmptyDoc(kind, doc) {
         return Object.keys(DOCUMENTS[kind].stores).every(field => !(doc[field] || []).length);
     }
 
+    // A record as text with its keys sorted, so equal records compare equal.
     function canonical(value) {
         return JSON.stringify(value, (key, v) => (v && typeof v === 'object' && !Array.isArray(v)
             ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))
