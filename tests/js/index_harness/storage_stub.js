@@ -21,6 +21,8 @@
  *   socialPosts / socialPostsError / socialPostsConfigured  see socialPosts() below
  *   holdPlugins  when true, /api/plugins waits for window.__releasePlugins()
  *   todoLists    what getTodoLists() returns (default: one list, General)
+ *   todos / discussions / trips  what getTodos() / getDiscussions() / getTrips()
+ *                return (the cached records; default none)
  *
  * Every saveSettings() call is recorded in window.__storageCalls. Methods the
  * tests don't care about resolve to an empty array.
@@ -139,6 +141,9 @@
         },
         // loadTodos() creates a list and reloads until one exists.
         getTodoLists: async () => clone(cfg.todoLists || [{ id: 'general', name: 'General', sort_order: 0 }]),
+        getTodos: async () => clone(cfg.todos || []),
+        getDiscussions: async () => clone(cfg.discussions || []),
+        getTrips: async () => clone(cfg.trips || []),
         getSyncStatus: async () => ({}),
         getLocalPomodoroCount: async () => 0,
         // An empty report, shaped like the real one: the Reports tab renders it.

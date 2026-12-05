@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- On a reload every plugin tab (Travel, To-do, Discussions, Tickets) shows what the device
+  already has straight away, instead of an empty list until sign-in, the plugin list and the
+  cloud load had all answered one after another. Each plugin now registers how to paint
+  from the cache and how to sync, and the cloud copies load in the background. The tabs
+  shown also come from the last session's plugin list until the server answers, and a
+  to-do edited before the cloud copy lands is no longer overwritten by it.
+
 ## [2.39.2] - 2026-12-05
 
 ### Fixed

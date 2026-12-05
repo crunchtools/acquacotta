@@ -155,6 +155,23 @@ test('a poll with nothing pending reconciles local todos to the cloud copy', asy
     assert.deepEqual(await todoTitles(page), []);
 });
 
+test('the startup cloud load skips an edit made on the cached list while it was in flight', async ({ page }) => {
+    // The cached list paints before this lands (#300), so the user can edit first.
+    await page.evaluate(r => {
+        __net.respond(r, 200, { todos: [{ id: 'c1', title: 'cloud', status: 'pending' }], lists: [] });
+        __net.hold(r);
+        window.__load = Storage.loadTodosFromCloud();
+    }, POLL);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POLL);
+    await createTodo(page, 'edited on the cache');
+    await page.evaluate(r => __net.release(r), POLL);
+    assert.equal(await page.evaluate(() => window.__load), false);
+    assert.deepEqual(await todoTitles(page), ['edited on the cache']);
+    // And with the edit still unpushed, the next load doesn't ask the cloud at all.
+    assert.equal(await page.evaluate(() => Storage.loadTodosFromCloud()), false);
+    assert.equal(await page.evaluate(r => __net.count(r), POLL), 1);
+});
+
 // Travel: the push carries the history cursor and takes in the server's merge.
 const TRAVEL_SYNC = 'POST /api/travel/sync';
 

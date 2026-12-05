@@ -1963,10 +1963,13 @@
 
         loadTodosFromCloud: async function() {
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
+            // The cached list is editable before this lands: don't clobber an unsynced edit
+            if (this._todoSyncPending) return false;
             try {
                 const res = await authenticatedFetch('/api/todos/sync');
                 if (!res.ok) return false;
                 const syncPayload = await res.json();
+                if (this._todoSyncPending) return false;  // re-check after the await
                 // The todos plugin's data (todos + their lists) commits atomically.
                 await bulkPut({
                     [STORES.TODOS]: syncPayload.todos || [],
