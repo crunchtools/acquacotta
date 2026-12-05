@@ -15,19 +15,19 @@ import todos_plugin
 def store(monkeypatch):
     """In-memory todos document standing in for Drive read/write.
 
-    read returns a fresh copy each call (like parsing JSON off Drive) so writes
+    read returns a fresh copy (and a fixed version) each call (like parsing JSON off Drive) so writes
     replace, rather than alias, the stored document.
     """
     doc = {"todos": [], "lists": [{"id": "list-work", "name": "Work", "order": 0}]}
 
     def fake_read(_drive, _folder):
-        return copy.deepcopy(doc)
+        return copy.deepcopy(doc), "version"
 
-    def fake_write(_drive, _folder, data):
+    def fake_write(_drive, _folder, data, _expected_version=None):
         doc.clear()
         doc.update(copy.deepcopy(data))
 
-    monkeypatch.setattr(todos_plugin, "read_todos", fake_read)
+    monkeypatch.setattr(todos_plugin, "read_todos_versioned", fake_read)
     monkeypatch.setattr(todos_plugin, "write_todos", fake_write)
     return doc
 

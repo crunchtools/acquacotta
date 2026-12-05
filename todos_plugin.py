@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import deep_links
-from plugin_common import check_version, document_version
+from plugin_common import check_version, document_version, update_document
 from transports.google_drive_transport import GoogleDriveTransport
 
 PLUGIN_METADATA = {
@@ -99,8 +99,9 @@ def write_todos(drive_service, folder_id, todos_data, expected_version=None):
 
 # Agent-facing CRUD helpers (used by the MCP tools below and reusable directly)
 #
-# These read the whole todos document, mutate it, and write it back — the same
-# full-replace contract the web UI's /api/todos/sync uses. Todo and list record
+# These read the whole todos document, mutate it, and write it back over the
+# version they read (_update_todos), so a browser push in between is re-read and
+# kept rather than overwritten — the same full-replace contract /api/todos/sync uses. Todo and list record
 # shapes mirror static/js/storage.js exactly so agent-created records are
 # indistinguishable from UI-created ones.
 
@@ -142,46 +143,69 @@ def query_lists(drive_service, folder_id):
     return sorted(todos_doc.get("lists", []), key=lambda listing: listing.get("order", 0))
 
 
+def _update_todos(drive_service, folder_id, mutate):
+    """Apply ``mutate`` to the todos document without overwriting a concurrent push.
+
+    See plugin_common.update_document: a conflicting write re-reads and re-applies."""
+    return update_document(
+        lambda: read_todos_versioned(drive_service, folder_id),
+        lambda doc, version: write_todos(drive_service, folder_id, doc, version),
+        mutate,
+    )
+
+
 def add_todo(drive_service, folder_id, title, notes="", priority="none", due_date=None, list_id=None):
     """Create a todo and persist it. Returns the new todo record."""
     if not title or not title.strip():
         raise ValueError("title is required")
     if priority not in _VALID_PRIORITIES:
         raise ValueError(f"priority must be one of {_VALID_PRIORITIES}")
-    todos_doc = read_todos(drive_service, folder_id)
-    todos = todos_doc.setdefault("todos", [])
-    if list_id is not None and list_id not in {listing.get("id") for listing in todos_doc.get("lists", [])}:
-        raise ValueError(f"Unknown list_id: {list_id}")
-    max_order = max((t.get("sort_order", 0) for t in todos), default=0)
-    todo = {
-        "id": str(uuid.uuid4()),
-        "title": title.strip(),
-        "notes": notes or "",
-        "status": "pending",
-        "priority": priority,
-        "due_date": due_date,
-        "list_id": list_id,
-        "sort_order": max_order + 1,
-        "created_at": _now_iso(),
-        "completed_at": None,
-    }
-    todos.append(todo)
-    write_todos(drive_service, folder_id, todos_doc)
-    return todo
+    todo_id, created_at = str(uuid.uuid4()), _now_iso()
+
+    def mutate(todos_doc):
+        todos = todos_doc.setdefault("todos", [])
+        if list_id is not None and list_id not in {listing.get("id") for listing in todos_doc.get("lists", [])}:
+            raise ValueError(f"Unknown list_id: {list_id}")
+        max_order = max((t.get("sort_order", 0) for t in todos), default=0)
+        todo = {
+            "id": todo_id,
+            "title": title.strip(),
+            "notes": notes or "",
+            "status": "pending",
+            "priority": priority,
+            "due_date": due_date,
+            "list_id": list_id,
+            "sort_order": max_order + 1,
+            "created_at": created_at,
+            "completed_at": None,
+        }
+        todos.append(todo)
+        return todo
+
+    return _update_todos(drive_service, folder_id, mutate)
+
+
+def _update_todo(drive_service, folder_id, todo_id, change):
+    """Apply ``change(todo)`` to the todo with ``todo_id``. Returns it, or None if not found."""
+
+    def mutate(todos_doc):
+        for todo in todos_doc.get("todos", []):
+            if todo.get("id") == todo_id:
+                change(todo)
+                return todo
+        return None
+
+    return _update_todos(drive_service, folder_id, mutate)
 
 
 def set_todo_status(drive_service, folder_id, todo_id, status):
     """Mark a todo 'completed' or 'pending'. Returns the updated todo or None if not found."""
     if status not in ("pending", "completed"):
         raise ValueError("status must be 'pending' or 'completed'")
-    todos_doc = read_todos(drive_service, folder_id)
-    for todo in todos_doc.get("todos", []):
-        if todo.get("id") == todo_id:
-            todo["status"] = status
-            todo["completed_at"] = _now_iso() if status == "completed" else None
-            write_todos(drive_service, folder_id, todos_doc)
-            return todo
-    return None
+    completed_at = _now_iso() if status == "completed" else None
+    return _update_todo(
+        drive_service, folder_id, todo_id, lambda todo: todo.update(status=status, completed_at=completed_at)
+    )
 
 
 def modify_todo(drive_service, folder_id, todo_id, fields):
@@ -190,28 +214,32 @@ def modify_todo(drive_service, folder_id, todo_id, fields):
     updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
     if "priority" in updates and updates["priority"] not in _VALID_PRIORITIES:
         raise ValueError(f"priority must be one of {_VALID_PRIORITIES}")
-    todos_doc = read_todos(drive_service, folder_id)
-    known_lists = {listing.get("id") for listing in todos_doc.get("lists", [])}
-    if "list_id" in updates and updates["list_id"] not in known_lists:
-        raise ValueError(f"Unknown list_id: {updates['list_id']}")
-    for todo in todos_doc.get("todos", []):
-        if todo.get("id") == todo_id:
-            todo.update(updates)
-            write_todos(drive_service, folder_id, todos_doc)
-            return todo
-    return None
+
+    def mutate(todos_doc):
+        known_lists = {listing.get("id") for listing in todos_doc.get("lists", [])}
+        if "list_id" in updates and updates["list_id"] not in known_lists:
+            raise ValueError(f"Unknown list_id: {updates['list_id']}")
+        for todo in todos_doc.get("todos", []):
+            if todo.get("id") == todo_id:
+                todo.update(updates)
+                return todo
+        return None
+
+    return _update_todos(drive_service, folder_id, mutate)
 
 
 def remove_todo(drive_service, folder_id, todo_id):
     """Permanently remove a todo. Returns True if it existed, False otherwise."""
-    todos_doc = read_todos(drive_service, folder_id)
-    todos = todos_doc.get("todos", [])
-    remaining = [t for t in todos if t.get("id") != todo_id]
-    if len(remaining) == len(todos):
-        return False
-    todos_doc["todos"] = remaining
-    write_todos(drive_service, folder_id, todos_doc)
-    return True
+
+    def mutate(todos_doc):
+        todos = todos_doc.get("todos", [])
+        remaining = [t for t in todos if t.get("id") != todo_id]
+        if len(remaining) == len(todos):
+            return False
+        todos_doc["todos"] = remaining
+        return True
+
+    return _update_todos(drive_service, folder_id, mutate)
 
 
 def complete_todos_bulk(drive_service, folder_id, todo_ids, status="completed"):
@@ -221,74 +249,76 @@ def complete_todos_bulk(drive_service, folder_id, todo_ids, status="completed"):
     """
     if status not in ("pending", "completed"):
         raise ValueError("status must be 'pending' or 'completed'")
-    todos_doc = read_todos(drive_service, folder_id)
-    by_id = {t.get("id"): t for t in todos_doc.get("todos", [])}
-    updated, not_found = [], []
     stamp = _now_iso() if status == "completed" else None
-    for todo_id in todo_ids:
-        todo = by_id.get(todo_id)
-        if todo is None:
-            not_found.append(todo_id)
-            continue
-        todo["status"] = status
-        todo["completed_at"] = stamp
-        updated.append(todo_id)
-    if updated:
-        write_todos(drive_service, folder_id, todos_doc)
-    return {"updated": updated, "not_found": not_found}
+
+    def mutate(todos_doc):
+        by_id = {t.get("id"): t for t in todos_doc.get("todos", [])}
+        updated, not_found = [], []
+        for todo_id in todo_ids:
+            todo = by_id.get(todo_id)
+            if todo is None:
+                not_found.append(todo_id)
+                continue
+            todo["status"] = status
+            todo["completed_at"] = stamp
+            updated.append(todo_id)
+        return {"updated": updated, "not_found": not_found}
+
+    return _update_todos(drive_service, folder_id, mutate)
 
 
 def set_todo_order(drive_service, folder_id, todo_id, sort_order):
     """Set a todo's sort_order (its position within its list). Returns the todo or None."""
     if not isinstance(sort_order, int):
         raise ValueError("sort_order must be an integer")
-    todos_doc = read_todos(drive_service, folder_id)
-    for todo in todos_doc.get("todos", []):
-        if todo.get("id") == todo_id:
-            todo["sort_order"] = sort_order
-            write_todos(drive_service, folder_id, todos_doc)
-            return todo
-    return None
+    return _update_todo(drive_service, folder_id, todo_id, lambda todo: todo.update(sort_order=sort_order))
 
 
 def add_list(drive_service, folder_id, name):
     """Create a custom todo list. Returns the new list record."""
     if not name or not name.strip():
         raise ValueError("name is required")
-    todos_doc = read_todos(drive_service, folder_id)
-    lists = todos_doc.setdefault("lists", [])
-    listing = {"id": str(uuid.uuid4()), "name": name.strip(), "order": len(lists)}
-    lists.append(listing)
-    write_todos(drive_service, folder_id, todos_doc)
-    return listing
+    list_id = str(uuid.uuid4())
+
+    def mutate(todos_doc):
+        lists = todos_doc.setdefault("lists", [])
+        listing = {"id": list_id, "name": name.strip(), "order": len(lists)}
+        lists.append(listing)
+        return listing
+
+    return _update_todos(drive_service, folder_id, mutate)
 
 
 def rename_list(drive_service, folder_id, list_id, name):
     """Rename a custom todo list. Returns the updated list or None if not found."""
     if not name or not name.strip():
         raise ValueError("name is required")
-    todos_doc = read_todos(drive_service, folder_id)
-    for listing in todos_doc.get("lists", []):
-        if listing.get("id") == list_id:
-            listing["name"] = name.strip()
-            write_todos(drive_service, folder_id, todos_doc)
-            return listing
-    return None
+
+    def mutate(todos_doc):
+        for listing in todos_doc.get("lists", []):
+            if listing.get("id") == list_id:
+                listing["name"] = name.strip()
+                return listing
+        return None
+
+    return _update_todos(drive_service, folder_id, mutate)
 
 
 def delete_list(drive_service, folder_id, list_id):
     """Delete a custom list, orphaning its todos (list_id → None). Returns True if it existed."""
-    todos_doc = read_todos(drive_service, folder_id)
-    lists = todos_doc.get("lists", [])
-    remaining = [listing for listing in lists if listing.get("id") != list_id]
-    if len(remaining) == len(lists):
-        return False
-    todos_doc["lists"] = remaining
-    for todo in todos_doc.get("todos", []):
-        if todo.get("list_id") == list_id:
-            todo["list_id"] = None
-    write_todos(drive_service, folder_id, todos_doc)
-    return True
+
+    def mutate(todos_doc):
+        lists = todos_doc.get("lists", [])
+        remaining = [listing for listing in lists if listing.get("id") != list_id]
+        if len(remaining) == len(lists):
+            return False
+        todos_doc["lists"] = remaining
+        for todo in todos_doc.get("todos", []):
+            if todo.get("list_id") == list_id:
+                todo["list_id"] = None
+        return True
+
+    return _update_todos(drive_service, folder_id, mutate)
 
 
 def assistant_context(drive_service, folder_id):
