@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import deep_links
-from plugin_common import check_version, document_version, update_document
+from plugin_common import check_version, conflicts_as_tool_errors, document_version, update_document
 from transports.google_drive_transport import GoogleDriveTransport
 
 PLUGIN_METADATA = {
@@ -374,6 +374,7 @@ def register_mcp_tools(mcp, require_ctx):
         return query_lists(ctx["service"], ctx["folder_id"])
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def create_todo(
         title: str,
         notes: str = "",
@@ -398,6 +399,7 @@ def register_mcp_tools(mcp, require_ctx):
             raise ToolError(str(exc)) from exc
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def complete_todo(todo_id: str) -> dict:
         """Mark a todo as completed (resolved).
 
@@ -411,6 +413,7 @@ def register_mcp_tools(mcp, require_ctx):
         return deep_links.with_link(completed, "todos", "item")
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def update_todo(
         todo_id: str,
         title: str | None = None,
@@ -440,6 +443,7 @@ def register_mcp_tools(mcp, require_ctx):
         return deep_links.with_link(updated, "todos", "item")
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def delete_todo(todo_id: str) -> dict:
         """Permanently delete a todo (distinct from complete_todo, which only resolves it).
 
@@ -452,6 +456,7 @@ def register_mcp_tools(mcp, require_ctx):
         return {"status": "ok", "deleted": todo_id}
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def complete_todos(todo_ids: list[str]) -> dict:
         """Mark several todos completed in a single operation.
 
@@ -464,6 +469,7 @@ def register_mcp_tools(mcp, require_ctx):
         return complete_todos_bulk(ctx["service"], ctx["folder_id"], todo_ids, "completed")
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def reorder_todo(todo_id: str, sort_order: int) -> dict:
         """Change a todo's sort position without touching its other fields.
 
@@ -481,6 +487,7 @@ def register_mcp_tools(mcp, require_ctx):
         return moved
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def create_todo_list(name: str) -> dict:
         """Create a custom todo list.
 
@@ -494,6 +501,7 @@ def register_mcp_tools(mcp, require_ctx):
             raise ToolError(str(exc)) from exc
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def rename_todo_list(list_id: str, name: str) -> dict:
         """Rename a custom todo list.
 
@@ -511,6 +519,7 @@ def register_mcp_tools(mcp, require_ctx):
         return renamed
 
     @mcp.tool()
+    @conflicts_as_tool_errors
     def delete_todo_list(list_id: str) -> dict:
         """Delete a custom todo list. Todos in it are kept but moved to no list.
 

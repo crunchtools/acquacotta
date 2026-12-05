@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
 - A to-do or list an agent added for a user with no saved To-do file could show up for
   the next such user served by the same process. Each user now starts from their own
   empty document.
+- When an agent's To-do or Discussions change is overtaken by other saves on all three
+  tries, the agent now gets a clear "changed elsewhere since it was read; retry" error
+  instead of a bare version code.
 
 ## [2.42.0] - 2026-12-05
 
