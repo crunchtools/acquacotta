@@ -818,6 +818,7 @@
                     }
 
                     // Remove from queue
+                    sameAccount(generation);
                     await deleteFromStore(STORES.SYNC_QUEUE, item.id);
                 } catch (e) {
                     // Signed out mid-push: the queue went with the account
@@ -2233,10 +2234,14 @@
                 const remoteTodoIds = new Set(remoteTodos.map(t => t.id));
                 const remoteListIds = new Set(remoteLists.map(l => l.id));
                 for (const t of localTodos) {
-                    if (!remoteTodoIds.has(t.id)) await deleteFromStore(STORES.TODOS, t.id);
+                    if (remoteTodoIds.has(t.id)) continue;
+                    sameAccount(generation);
+                    await deleteFromStore(STORES.TODOS, t.id);
                 }
                 for (const l of localLists) {
-                    if (!remoteListIds.has(l.id)) await deleteFromStore(STORES.TODO_LISTS, l.id);
+                    if (remoteListIds.has(l.id)) continue;
+                    sameAccount(generation);
+                    await deleteFromStore(STORES.TODO_LISTS, l.id);
                 }
                 sameAccount(generation);
                 await bulkPut({ [STORES.TODOS]: remoteTodos, [STORES.TODO_LISTS]: remoteLists });
