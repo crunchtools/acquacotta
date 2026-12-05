@@ -357,6 +357,7 @@
     const OWNER_KEY = 'owner';
     // Set when sign-out left a store uncleared; init retries until it clears.
     const UNCLEARED_KEY = 'uncleared';
+    const UNCLEARED_LOCAL_KEY = 'acquacotta_uncleared';
 
     // Call right before each write a cloud load makes. A write already queued runs
     // before sign-out's clear; one after it would refill the cleared stores with
@@ -941,10 +942,16 @@
             await openDatabase();
 
             // Finish a sign-out that couldn't clear everything, before any read
-            if (await getFromStore(STORES.AUTH, UNCLEARED_KEY)) {
+            let markedLocally = false;
+            try { markedLocally = !!localStorage.getItem(UNCLEARED_LOCAL_KEY); } catch (e) { console.warn('No localStorage to check for an unfinished sign-out:', e); }
+            if (markedLocally || await getFromStore(STORES.AUTH, UNCLEARED_KEY)) {
                 const still = await clearUserStores();
-                if (still.length) console.error(`Signed-out data still on this device in ${still.join(', ')}`);
-                else await deleteFromStore(STORES.AUTH, UNCLEARED_KEY);
+                if (still.length) {
+                    console.error(`Signed-out data still on this device in ${still.join(', ')}`);
+                } else {
+                    await deleteFromStore(STORES.AUTH, UNCLEARED_KEY);
+                    try { localStorage.removeItem(UNCLEARED_LOCAL_KEY); } catch (e) { console.warn('Could not drop the unfinished sign-out mark:', e); }
+                }
             }
 
             // Persist any login the OAuth callback just handed off (single schema owner)
@@ -1332,13 +1339,14 @@
          *
          * Unsynced changes get one push first. Any still unsynced (offline, or the
          * push failed) stop the sign-out unless `force` is set: the caller warns,
-         * then calls again with force to drop them.
+         * then calls again with force to drop them, without another push.
          * @param {{force?: boolean}} [options]
          * `uncleared` names any store that wouldn't clear (retried on next load).
          * @returns {Promise<{signedOut: boolean, unsynced: string[], uncleared?: string[]}>}
          */
         logout: async function({ force = false } = {}) {
-            if (authStatus && authStatus.logged_in && isOnline) {
+            // Forced, the unsynced changes are being dropped: don't wait on a push
+            if (!force && authStatus && authStatus.logged_in && isOnline) {
                 const flushes = [];
                 if (pendingSyncCount > 0) flushes.push(processSyncQueue());
                 for (const kind of ['todo', 'discussion', 'travel']) {
@@ -1376,6 +1384,8 @@
             // every page load retries it before anything reads the stores (init).
             const uncleared = await clearUserStores();
             if (uncleared.length) {
+                // Recorded twice, so one broken store can't lose the retry
+                try { localStorage.setItem(UNCLEARED_LOCAL_KEY, '1'); } catch (e) { console.error('Logout: could not record the stores left to clear in localStorage:', e); }
                 try {
                     await putInStore(STORES.AUTH, { key: UNCLEARED_KEY, stores: uncleared });
                 } catch (e) {
