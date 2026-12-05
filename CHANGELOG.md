@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.39.1] - 2026-12-05
+
 ### Changed
 
 - Travel: the Share button and the link it makes sit at the bottom of a trip, above Delete
