@@ -51,7 +51,7 @@ async function startHeldPush(page) {
 
 async function finishHeldPush(page, status) {
     await page.evaluate((route, s) => {
-        __net.respond(route, s, s < 300 ? { status: 'ok' } : { error: 'boom' });
+        if (s >= 300) __net.respond(route, s, { error: 'boom' });
         __net.release(route);
         return window.__push;
     }, SYNC, status);
@@ -156,9 +156,25 @@ test('a poll with nothing pending reconciles local todos to the cloud copy', asy
     // Control for the two tests above: the same empty remote does delete once synced.
     await createTodo(page, 'deleted elsewhere');
     await fireOnly(page);
+    await page.evaluate(r => __net.respond(r, 200, { todos: [], lists: [] }), POLL);
     assert.equal(await page.evaluate(() => Storage.refreshTodosFromCloudIfChanged()), true);
-    assert.equal(await page.evaluate(r => __net.count(r), POLL), 1);
+    assert.equal(await page.evaluate(r => __net.count(r), POLL), 2, 'the push read the cloud copy, then the poll');
     assert.deepEqual(await todoTitles(page), []);
+});
+
+test('a poll skips an edit made while its fetch was in flight', async ({ page }) => {
+    await createTodo(page, 'synced');
+    await fireOnly(page);
+    await page.evaluate(r => {
+        __net.respond(r, 200, { todos: [{ id: 'c1', title: 'cloud', status: 'pending' }], lists: [] });
+        __net.hold(r);
+        window.__poll = Storage.refreshTodosFromCloudIfChanged();
+    }, POLL);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POLL);
+    await createTodo(page, 'edited during the poll');
+    await page.evaluate(r => __net.release(r), POLL);
+    assert.equal(await page.evaluate(() => window.__poll), false);
+    assert.deepEqual((await todoTitles(page)).sort(), ['edited during the poll', 'synced']);
 });
 
 test('the startup cloud load skips an edit made on the cached list while it was in flight', async ({ page }) => {
@@ -387,6 +403,240 @@ test('a report for an unknown period is an error', async ({ page }) => {
     assert.deepEqual(await page.evaluate(() => Storage.getReport('year', '2026-11-03', 'UTC')), { error: 'Invalid period' });
 });
 
+// The OS kills the app: the page comes back over the same IndexedDB with fresh
+// module state, offline or online. `before` runs ahead of sign-in, as the
+// network a start-up push meets.
+async function reload(page, { offline = false, before = null } = {}) {
+    await page.evaluate(o => (o ? sessionStorage.setItem('__offline', '1') : sessionStorage.removeItem('__offline')), offline);
+    await page.reload({ waitUntil: 'load' });
+    if (before) await page.evaluate(before);
+    await signIn(page);
+}
+const goOnline = page => page.evaluate(() => window.dispatchEvent(new Event('online')));
+const pushed = (page, kind) => page.waitForFunction(k => !Storage[`_${k}SyncPending`], {}, kind);
+const cloudTitles = page => page.evaluate(() => __net.cloud.todos.todos.map(t => t.title).sort());
+
+test('todos edited offline survive an offline reload and push on reconnect', async ({ page }) => {
+    await createTodo(page, 'from before');
+    await fireOnly(page);
+    await goOffline(page);
+    const [before] = await page.evaluate(() => Storage.getTodos());
+    await page.evaluate(id => Storage.updateTodo(id, { title: 'renamed offline' }), before.id);
+    await createTodo(page, 'made offline');
+
+    await reload(page, { offline: true });
+    assert.equal(await page.evaluate(() => Storage._todoSyncPending), true, 'the reload remembers the edits');
+    await goOnline(page);
+    await pushed(page, 'todo');
+    assert.deepEqual(await cloudTitles(page), ['made offline', 'renamed offline']);
+    // Nothing pending now: the load takes the cloud copy, which holds the edits.
+    assert.equal(await page.evaluate(() => Storage.loadTodosFromCloud()), true);
+    assert.deepEqual((await todoTitles(page)).sort(), ['made offline', 'renamed offline']);
+});
+
+test('discussions edited offline push before the first online load after a reload', async ({ page }) => {
+    await goOffline(page);
+    await page.evaluate(() => Storage.createDiscussion({ topic: 'made offline' }));
+    await reload(page, { before: () => __net.hold('POST /api/discussions/sync') });
+    // The start-up push is in flight; the page's first load must not replace the edit.
+    assert.equal(await page.evaluate(() => Storage.loadDiscussionsFromCloud()), false);
+    await page.evaluate(() => __net.release('POST /api/discussions/sync'));
+    await pushed(page, 'discussion');
+    assert.deepEqual(await page.evaluate(() => __net.cloud.discussions.discussions.map(d => d.topic)), ['made offline']);
+    assert.deepEqual(await page.evaluate(async () => (await Storage.getDiscussions()).map(d => d.topic)), ['made offline']);
+});
+
+test('a trip edited offline is not deleted by the first online load after a reload', async ({ page }) => {
+    await goOffline(page);
+    const trip = await saveTrip(page, { name: 'Lisbon' });
+    await reload(page, { before: () => {
+        // The cloud has never heard of the trip, and the push waits.
+        __net.respond('GET /api/travel/sync', 200, { trips: [], history: [], reset: true });
+        __net.hold('POST /api/travel/sync');
+    } });
+    assert.equal(await page.evaluate(() => Storage.loadTravelFromCloud()), false);
+    assert.equal(await page.evaluate(id => Storage.getTrip(id).then(t => t && t.name), trip.id), 'Lisbon');
+    await page.evaluate(t => {
+        __net.respond('POST /api/travel/sync', 200, { status: 'ok', trips: [t], history: [], reset: true });
+        __net.release('POST /api/travel/sync');
+    }, trip);
+    await pushed(page, 'travel');
+    const [body] = await travelPushes(page);
+    assert.deepEqual(body.trips.map(t => t.name), ['Lisbon']);
+    assert.equal(await page.evaluate(id => Storage.getTrip(id).then(t => t && t.name), trip.id), 'Lisbon');
+});
+
+test('a push after a reload merges with a newer cloud copy instead of replacing it', async ({ page }) => {
+    await createTodo(page, 'kept here, deleted there');
+    await createTodo(page, 'deleted here');
+    await fireOnly(page);
+    await goOffline(page);
+    const doomed = (await page.evaluate(() => Storage.getTodos())).find(t => t.title === 'deleted here');
+    await page.evaluate(id => Storage.deleteTodo(id), doomed.id);
+    await createTodo(page, 'made offline');
+
+    // Meanwhile an agent drops one to-do and adds another over MCP.
+    await reload(page, { before: () => {
+        const doc = __net.cloud.todos;
+        doc.todos = doc.todos.filter(t => t.title !== 'kept here, deleted there');
+        doc.todos.push({ id: 'agent-1', title: 'added by an agent', status: 'pending' });
+    } });
+    await pushed(page, 'todo');
+    assert.deepEqual(await cloudTitles(page), ['added by an agent', 'made offline']);
+    assert.deepEqual((await todoTitles(page)).sort(), ['added by an agent', 'made offline']);
+});
+
+test('a merge keeps an edit over the other side\'s delete, and this device\'s edit over the cloud\'s', async ({ page }) => {
+    for (const title of ['both edit', 'edited here, deleted there', 'deleted here, edited there']) await createTodo(page, title);
+    await fireOnly(page);
+    const byTitle = Object.fromEntries((await page.evaluate(() => Storage.getTodos())).map(t => [t.title, t.id]));
+    await goOffline(page);
+    await page.evaluate(id => Storage.updateTodo(id, { notes: 'mine' }), byTitle['both edit']);
+    await page.evaluate(id => Storage.updateTodo(id, { notes: 'mine' }), byTitle['edited here, deleted there']);
+    await page.evaluate(id => Storage.deleteTodo(id), byTitle['deleted here, edited there']);
+
+    await reload(page, { before: () => {
+        const doc = __net.cloud.todos;
+        doc.todos = doc.todos.filter(t => t.title !== 'edited here, deleted there');
+        for (const t of doc.todos) t.notes = 'theirs';
+    } });
+    await pushed(page, 'todo');
+    const notes = page => page.evaluate(async () => Object.fromEntries((await Storage.getTodos()).map(t => [t.title, t.notes])));
+    const expected = { 'both edit': 'mine', 'edited here, deleted there': 'mine', 'deleted here, edited there': 'theirs' };
+    assert.deepEqual(await notes(page), expected);
+    assert.deepEqual(await page.evaluate(() => Object.fromEntries(__net.cloud.todos.todos.map(t => [t.title, t.notes]))), expected);
+});
+
+test('an edit made while a push reads the cloud copy is kept and goes in the next push', async ({ page }) => {
+    await createTodo(page, 'first');
+    await page.evaluate(r => __net.hold(r), POLL);
+    const { timers } = await state(page);
+    await page.evaluate(id => { window.__push = __timers.fire(id); }, timers[0].id);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POLL);
+    // The cloud gains a to-do the read will bring back; the edit lands before it does.
+    await page.evaluate(() => __net.cloud.todos.todos.push({ id: 'agent-1', title: 'added by an agent', status: 'pending' }));
+    await createTodo(page, 'second');
+    await page.evaluate(r => { __net.release(r); return window.__push; }, POLL);
+    assert.equal(await page.evaluate(r => __net.count(r), SYNC), 0, 'the stale merge is dropped, not pushed');
+    assert.deepEqual((await todoTitles(page)).sort(), ['first', 'second']);
+    await fireOnly(page);
+    assert.deepEqual(await cloudTitles(page), ['added by an agent', 'first', 'second']);
+    assert.deepEqual((await todoTitles(page)).sort(), ['added by an agent', 'first', 'second']);
+});
+
+test("a failed push doesn't later pass the cloud's change off as this device's", async ({ page }) => {
+    await createTodo(page, 'shared');
+    await fireOnly(page);
+    // Another device edits it (R1) while this one edits something else.
+    await page.evaluate(() => { __net.cloud.todos.todos[0].notes = 'R1'; });
+    await createTodo(page, 'mine');
+    await page.evaluate(r => __net.respond(r, 500, { error: 'boom' }), SYNC);
+    await fireOnly(page);
+    const notesHere = async () => (await page.evaluate(() => Storage.getTodos())).find(t => t.title === 'shared').notes;
+    assert.equal(await notesHere(), 'R1', 'the cloud side is taken in before the push');
+    // The other device edits again (R2); the retry goes through.
+    await page.evaluate(r => {
+        __net.cloud.todos.todos[0].notes = 'R2';
+        __net.respond(r, 200, { status: 'ok' });
+    }, SYNC);
+    await fireOnly(page);
+    const body = await page.evaluate(r => __net.calls.filter(c => c.route === r).pop().body, SYNC);
+    assert.equal(body.todos.find(t => t.title === 'shared').notes, 'R2');
+    assert.equal(await notesHere(), 'R2');
+});
+
+test('an empty cloud copy against a synced base deletes nothing, and the push restores it', async ({ page }) => {
+    await createTodo(page, 'kept');
+    await fireOnly(page);
+    // The server lost or couldn't read the file: it answers an empty document.
+    await page.evaluate(() => { __net.cloud.todos = { todos: [], lists: [] }; });
+    await createTodo(page, 'new');
+    await fireOnly(page);
+    assert.deepEqual(await cloudTitles(page), ['kept', 'new']);
+    assert.deepEqual((await todoTitles(page)).sort(), ['kept', 'new']);
+});
+
+// An edit between _beforeWrite and its debounce has no timer yet: a push that
+// answers then must not clear the flag the edit just persisted.
+const persistedPending = (page, kind) => page.evaluate(k => new Promise((resolve, reject) => {
+    const open = indexedDB.open('acquacotta');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+        const get = open.result.transaction('sync_status').objectStore('sync_status').get(`pending_${k}`);
+        get.onsuccess = () => { open.result.close(); resolve(!!get.result); };
+    };
+}), kind);
+
+test('a to-do push answering mid-edit keeps the edit pending, in memory and on the device', async ({ page }) => {
+    await createTodo(page, 'first');
+    await startHeldPush(page);
+    await page.evaluate(() => Storage._beforeWrite('todo'));
+    await finishHeldPush(page, 200);
+    assert.equal(await page.evaluate(() => Storage._todoSyncPending), true);
+    assert.equal(await persistedPending(page, 'todo'), true);
+});
+
+test('a travel push answering mid-edit neither clears the flag nor writes over the edit', async ({ page }) => {
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate(r => __net.hold(r), TRAVEL_SYNC);
+    const timers = await page.evaluate(() => __timers.list());
+    await page.evaluate(id => { window.__push = __timers.fire(id); }, timers[0].id);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, TRAVEL_SYNC);
+    await page.evaluate(() => Storage._beforeWrite('travel'));
+    await page.evaluate((r, t) => {
+        __net.respond(r, 200, { status: 'ok', trips: [{ ...t, room: 'from server' }], history: [] });
+        __net.release(r);
+        return window.__push;
+    }, TRAVEL_SYNC, trip);
+    assert.equal(await page.evaluate(() => Storage._travelSyncPending), true);
+    assert.equal(await persistedPending(page, 'travel'), true);
+    assert.equal(await page.evaluate(id => Storage.getTrip(id).then(t => t.room), trip.id), undefined, 'the local copy stands');
+});
+
+test('with no base yet, a to-do deleted offline stays deleted', async ({ page }) => {
+    // As left by a version that kept no base: the to-dos and the cloud agree.
+    const todos = [{ id: 't1', title: 'keep', status: 'pending' }, { id: 't2', title: 'delete offline', status: 'pending' }];
+    await page.evaluate(rows => new Promise((resolve, reject) => {
+        __net.cloud.todos = { todos: rows, lists: [] };
+        sessionStorage.setItem('__cloud', JSON.stringify(__net.cloud));
+        const open = indexedDB.open('acquacotta');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const tx = open.result.transaction('todos', 'readwrite');
+            rows.forEach(r => tx.objectStore('todos').put(r));
+            tx.oncomplete = () => { open.result.close(); resolve(); };
+        };
+    }), todos);
+    await goOffline(page);
+    await page.evaluate(() => Storage.deleteTodo('t2'));
+    await reload(page);
+    await pushed(page, 'todo');
+    assert.deepEqual(await cloudTitles(page), ['keep']);
+    assert.deepEqual(await todoTitles(page), ['keep']);
+});
+
+test("a merge's local writes and its base land together or not at all", async ({ page }) => {
+    await createTodo(page, 'shared');
+    await fireOnly(page);
+    await page.evaluate(() => { __net.cloud.todos.todos[0].notes = 'R1'; });
+    await createTodo(page, 'mine');
+    // The local write of the cloud's R1 fails (quota, a closing page)
+    const notes = await page.evaluate(async () => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function(record, ...rest) {
+            if (this.name === 'todos' && record.notes === 'R1') throw new DOMException('full', 'QuotaExceededError');
+            return put.call(this, record, ...rest);
+        };
+        try { await Storage.syncTodosToCloud(); } finally { IDBObjectStore.prototype.put = put; }
+        return (await Storage.getTodos()).find(t => t.title === 'shared').notes;
+    });
+    assert.equal(notes, '', 'R1 never reached the local copy');
+    // The other device moves on to R2; the retry must not push the stale copy over it.
+    await page.evaluate(() => { __net.cloud.todos.todos[0].notes = 'R2'; });
+    await page.evaluate(() => Storage.syncTodosToCloud());
+    assert.equal(await page.evaluate(() => __net.cloud.todos.todos.find(t => t.title === 'shared').notes), 'R2');
+});
+
 const HISTORY = 'GET /api/rt/ticket/7/history';
 const contents = history => (history || []).map(t => t.content);
 
@@ -521,6 +771,8 @@ test("sign-out A then sign-in B: none of A's data is shown or pushed", async ({ 
     assert.equal(await page.evaluate(() => Storage.getStoredSpreadsheetId()), null, 'no sheet id to pre-fill');
 
     const before = await page.evaluate(() => __net.calls.length);
+    // B's cloud is B's own: the stub keeps one, which holds A's pushes
+    await page.evaluate(() => { __net.cloud.todos = { todos: [], lists: [] }; __net.cloud.discussions = { discussions: [] }; });
     await signInAs(page, 'b@example.com');
     await page.evaluate(() => Storage.loadTodosFromCloud());
     assert.deepEqual(await everything(page), NOTHING, 'B sees nothing of A');
@@ -584,6 +836,22 @@ test('offline, sign-out keeps unsynced edits until told to drop them', async ({ 
     assert.equal(await page.evaluate(() => Storage._todoSyncPending), false);
 });
 
+test('after an offline reload, sign-out still sees the unpushed edits and asks first', async ({ page }) => {
+    await goOffline(page);
+    await createTodo(page, 'offline edit');
+    await page.evaluate(() => Storage.createDiscussion({ topic: 'offline topic' }));
+    await saveTrip(page, { name: 'Lisbon' });
+    await reload(page, { offline: true });
+    const refused = await page.evaluate(() => Storage.logout());
+    assert.deepEqual(refused, { signedOut: false, unsynced: ['todos', 'discussions', 'trips'] });
+    assert.deepEqual(await todoTitles(page), ['offline edit'], 'nothing cleared yet');
+
+    // Dropped on purpose: the next page starts with nothing pending
+    await page.evaluate(() => Storage.logout({ force: true }));
+    await reload(page, { offline: true });
+    assert.deepEqual(await page.evaluate(() => Storage.unsyncedChanges()), []);
+});
+
 test('a failed push at sign-out is reported, not dropped', async ({ page }) => {
     await createTodo(page, 'unsaved');
     await page.evaluate(r => __net.respond(r, 500, { error: 'boom' }), SYNC);
@@ -630,6 +898,31 @@ test("another account's sign-in pushes the last one's queue with its credentials
     assert.equal(await page.evaluate(() => Storage.getAccountSwitch()), null);
     assert.equal(await page.evaluate(() => Storage.getAuthStatus().email), 'b@example.com');
     assert.deepEqual(await pomodoroNames(page), []);
+});
+
+test("after an offline reload, another account's sign-in waits on the last one's unpushed edits", async ({ page }) => {
+    await goOffline(page);
+    await saveTrip(page, { name: 'Lisbon' });
+    await createTodo(page, 'A todo');
+    await reload(page, { offline: true });
+    await signInAs(page, 'b@example.com');
+    assert.deepEqual(await page.evaluate(() => Storage.getAccountSwitch()),
+        { from: 'test@example.com', to: 'b@example.com', unsynced: ['todos', 'trips'] });
+    assert.deepEqual(await todoTitles(page), ['A todo'], 'nothing cleared before the answer');
+});
+
+test("another account's sign-in pushes the last one's unpushed edits as it, then clears", async ({ page }) => {
+    await createTodo(page, 'A todo');
+    const before = await page.evaluate(() => __net.calls.length);
+    await signInAs(page, 'b@example.com');
+    const pushes = await page.evaluate((n, r) => __net.calls.slice(n).filter(c => c.route === r), before, SYNC);
+    assert.equal(pushes.length, 1);
+    assert.equal(pushes[0].body._credentials.user_email, 'test@example.com', 'pushed as A');
+    assert.deepEqual(pushes[0].body.todos.map(t => t.title), ['A todo']);
+    assert.equal(await page.evaluate(() => Storage.getAccountSwitch()), null);
+    assert.deepEqual(await todoTitles(page), []);
+    assert.deepEqual(await page.evaluate(() => Storage.unsyncedChanges()), [], "A's flags don't follow B");
+    assert.deepEqual(await page.evaluate(() => __timers.list()), [], 'no retry left to run as B');
 });
 
 test("another account's sign-in waits for an answer when the last one's queue won't push", async ({ page }) => {
@@ -864,7 +1157,8 @@ test("Social's localStorage copy moves into IndexedDB on upgrade", async ({ page
         try {
             const page = await context.newPage();
             // No network in the sandbox makes Chrome report offline; the pages only use 127.0.0.1.
-            await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }));
+            // A test reloads offline by setting __offline (see reload).
+            await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'onLine', { get: () => !sessionStorage.getItem('__offline'), configurable: true }));
             page.setDefaultTimeout(10000);
             const errors = [];
             page.on('pageerror', err => errors.push(err.message));

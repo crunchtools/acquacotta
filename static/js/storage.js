@@ -137,6 +137,17 @@
     const firstLoads = {};
     const heldEdits = {};  // Edits waiting on each first load; sign-out counts them
 
+    // The plugins whose local edits push to the cloud. Each keeps its unpushed
+    // edits flagged in SYNC_STATUS ('pending_<kind>') as well as in memory, so a
+    // phone that kills the app offline can't let the next load overwrite them.
+    const SYNCED_KINDS = ['todo', 'discussion', 'travel'];
+
+    // Todos and Discussions push a whole document; these are its collections.
+    const DOCUMENTS = {
+        todo: { route: '/api/todos/sync', stores: { todos: STORES.TODOS, lists: STORES.TODO_LISTS }, merged: 'acquacotta-todos-merged' },
+        discussion: { route: '/api/discussions/sync', stores: { discussions: STORES.DISCUSSIONS }, merged: 'acquacotta-discussions-merged' },
+    };
+
     // Storage state
     let db = null;
     let authStatus = null;
@@ -326,6 +337,30 @@
     /**
      * Delete many keys from one store in a single transaction.
      */
+    // Deletes and puts across stores in one transaction: all land or none do.
+    function bulkWrite(deletesByStore, putsByStore) {
+        const names = [...new Set([...Object.keys(deletesByStore), ...Object.keys(putsByStore)])];
+        if (names.length === 0) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+            if (!db) {
+                reject(new Error('Database not initialized'));
+                return;
+            }
+            const transaction = db.transaction(names, 'readwrite');
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error || new Error('bulkWrite aborted'));
+            try {
+                for (const [name, keys] of Object.entries(deletesByStore)) keys.forEach(key => transaction.objectStore(name).delete(key));
+                for (const [name, records] of Object.entries(putsByStore)) records.forEach(record => transaction.objectStore(name).put(record));
+            } catch (e) {
+                // Left alone, the requests already made would still commit
+                transaction.abort();
+                reject(e);
+            }
+        });
+    }
+
     function bulkDelete(storeName, keys) {
         if (!keys || keys.length === 0) return Promise.resolve();
         return new Promise((resolve, reject) => {
@@ -382,6 +417,16 @@
         return [...new Set(queue.map(item => item.store))];
     }
 
+    // The plugins whose edits a page left unpushed, as unsyncedChanges names them.
+    const PENDING_NAMES = { todo: 'todos', discussion: 'discussions', travel: 'trips' };
+    async function pendingKinds() {
+        const kinds = [];
+        for (const [kind, name] of Object.entries(PENDING_NAMES)) {
+            if (await getFromStore(STORES.SYNC_STATUS, `pending_${kind}`)) kinds.push(name);
+        }
+        return kinds;
+    }
+
     // Push the sync queue with an account's stored credentials, before another
     // account's sign-in clears it. Its credentials may have lapsed: whatever
     // doesn't go stays queued, for the caller to report. Only consumePendingAuth
@@ -395,9 +440,18 @@
         authStatus = { logged_in: true };
         try {
             await processSyncQueue();
+            // Its unpushed to-dos, discussions and trips, from the page that left them
+            await Storage._restorePending();
+            await Storage._flushPending();
         } catch (e) {
             console.warn('Could not push the last account\'s queued changes:', e);
         } finally {
+            // A failed push must not retry later as the next account
+            for (const kind of SYNCED_KINDS) {
+                clearTimeout(Storage[`_${kind}SyncTimer`]);
+                Storage[`_${kind}SyncTimer`] = null;
+                Storage[`_${kind}SyncPending`] = false;
+            }
             ({ storedCredentials, cachedLocationFields, authStatus } = saved);
         }
     }
@@ -418,6 +472,44 @@
             }
         }
         return failed;
+    }
+
+    // A record as text with its keys sorted, so equal records compare equal.
+    function canonical(value) {
+        return JSON.stringify(value, (key, v) => (v && typeof v === 'object' && !Array.isArray(v)
+            ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))
+            : v));
+    }
+
+    // Three-way merge of one collection by id against `base`, the cloud copy this
+    // device last synced with. A record this device added or changed wins, else
+    // the cloud's; a delete on either side holds unless the other side changed
+    // the record. With no base nothing can be told deleted: both sides are kept,
+    // this device's copy winning a clash.
+    // Also returns the base to hold once the cloud's side is written locally:
+    // the cloud's copy of every record this device didn't change, so a push
+    // that then fails can't later pass the cloud's change off as this device's.
+    function mergeById(local, cloud, base) {
+        const mine = new Map(local.map(r => [r.id, r]));
+        const theirs = new Map(cloud.map(r => [r.id, r]));
+        const was = base ? new Map(base.map(r => [r.id, r])) : null;
+        const merged = [];
+        const seen = [];
+        for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
+            const l = mine.get(id), c = theirs.get(id);
+            if (!was) {
+                merged.push(l || c);
+                if (c && (!l || canonical(l) === canonical(c))) seen.push(c);
+                continue;
+            }
+            const b = was.get(id);
+            const localChanged = canonical(l) !== canonical(b);
+            if (l && localChanged) merged.push(l);
+            else if (c && (!localChanged || canonical(c) !== canonical(b))) merged.push(c);
+            const kept = localChanged ? b : c;
+            if (kept) seen.push(kept);
+        }
+        return { merged, seen };
     }
 
     /**
@@ -475,7 +567,7 @@
                     if (!confirmed) {
                         const theirs = existing.user_email && sameEmail(existing.user_email, previous) ? existing : null;
                         await flushQueueAs(theirs);
-                        const unsynced = await queuedKinds();
+                        const unsynced = [...await queuedKinds(), ...await pendingKinds()];
                         if (unsynced.length) {
                             accountSwitch = { from: previous, to: email, unsynced };
                             return;
@@ -962,6 +1054,9 @@
                 return;
             }
 
+            // Before any cloud load can run: edits left unpushed by the last page
+            await this._restorePending();
+
             // Load credentials from AUTH store (ephemeral - OAuth tokens only)
             const creds = await loadCredentials();
 
@@ -1077,10 +1172,7 @@
                 // Trigger sync when coming back online
                 if (authStatus && authStatus.logged_in) {
                     this.syncToSheets();
-                    // Flush any discussion edits made while offline (they're pending).
-                    if (this._todoSyncPending) this.syncTodosToCloud();
-                    if (this._discussionSyncPending) this.syncDiscussionsToCloud();
-                    if (this._travelSyncPending) this.syncTravelToCloud();
+                    this._flushPending();
                 }
             });
 
@@ -1091,6 +1183,9 @@
 
             // Update pending count
             await updatePendingCount();
+
+            // Edits the last page left unpushed go up before any load pulls
+            if (authStatus.logged_in && isOnline) this._flushPending();
 
             // Bidirectional sync on every page load when logged in.
             // Runs in the BACKGROUND (not awaited) so init() returns immediately and
@@ -1296,8 +1391,7 @@
             await updatePendingCount();
             const kinds = await queuedKinds();
             // An edit held for its tab's first load hasn't even been written yet
-            const names = { todo: 'todos', discussion: 'discussions', travel: 'trips' };
-            for (const [kind, name] of Object.entries(names)) {
+            for (const [kind, name] of Object.entries(PENDING_NAMES)) {
                 if (this[`_${kind}SyncPending`] || heldEdits[kind] > 0) kinds.push(name);
             }
             return kinds;
@@ -1347,14 +1441,8 @@
         logout: async function({ force = false } = {}) {
             // Forced, the unsynced changes are being dropped: don't wait on a push
             if (!force && authStatus && authStatus.logged_in && isOnline) {
-                const flushes = [];
+                const flushes = [this._flushPending()];
                 if (pendingSyncCount > 0) flushes.push(processSyncQueue());
-                for (const kind of ['todo', 'discussion', 'travel']) {
-                    if (!this[`_${kind}SyncPending`]) continue;
-                    clearTimeout(this[`_${kind}SyncTimer`]);
-                    const push = { todo: 'syncTodosToCloud', discussion: 'syncDiscussionsToCloud', travel: 'syncTravelToCloud' }[kind];
-                    flushes.push(this[push]());
-                }
                 await Promise.all(flushes);
             }
             const unsynced = await this.unsyncedChanges();
@@ -1372,7 +1460,7 @@
                 // credentials that could resurface as "logged in" on next page load.
                 console.error('Logout: failed to clear stored credentials from IndexedDB; stale credentials may persist:', e);
             }
-            for (const kind of ['todo', 'discussion', 'travel']) {
+            for (const kind of SYNCED_KINDS) {
                 clearTimeout(this[`_${kind}SyncTimer`]);
                 this[`_${kind}SyncTimer`] = null;
                 this[`_${kind}SyncPending`] = false;
@@ -2123,7 +2211,111 @@
                 // Signed out while held: the edit went with the account
                 sameAccount(generation);
             }
-            if (authStatus && authStatus.logged_in) this[`_${kind}SyncPending`] = true;
+            this._writes[kind] = (this._writes[kind] || 0) + 1;
+            if (!authStatus || !authStatus.logged_in) return;
+            // No base yet (this version never synced here): the copy as it stands
+            // before this edit is the best one, so an offline delete counts as one
+            if (DOCUMENTS[kind] && !await getFromStore(STORES.SYNC_STATUS, `base_${kind}`)) {
+                const snapshot = {};
+                for (const [field, store] of Object.entries(DOCUMENTS[kind].stores)) snapshot[field] = await getAllFromStore(store);
+                await this._saveBase(kind, snapshot);
+            }
+            await this._setPending(kind, true);
+        },
+
+        _writes: {},
+
+        // Flag a plugin's edits pending or pushed, in memory for the sync paths
+        // and in IndexedDB for the next page. Both change in the same tick, so a
+        // flag set by a later edit always lands after this one.
+        _setPending: function(kind, on) {
+            this[`_${kind}SyncPending`] = on;
+            const key = `pending_${kind}`;
+            return on ? putInStore(STORES.SYNC_STATUS, { key, value: true }) : deleteFromStore(STORES.SYNC_STATUS, key);
+        },
+
+        _restorePending: async function() {
+            for (const kind of SYNCED_KINDS) {
+                if (await getFromStore(STORES.SYNC_STATUS, `pending_${kind}`)) this[`_${kind}SyncPending`] = true;
+            }
+        },
+
+        // Push every plugin's unpushed edits: at start-up, on reconnect and before
+        // sign-out. Its loads skip while it is pending, so the push lands before
+        // any pull. Resolves when every push has answered.
+        _flushPending: function() {
+            const push = { todo: 'syncTodosToCloud', discussion: 'syncDiscussionsToCloud', travel: 'syncTravelToCloud' };
+            const pushes = [];
+            for (const kind of SYNCED_KINDS) {
+                if (!this[`_${kind}SyncPending`]) continue;
+                clearTimeout(this[`_${kind}SyncTimer`]);
+                pushes.push(this[push[kind]]());
+            }
+            return Promise.all(pushes);
+        },
+
+        // The cloud copy a full-replace document was last synced with (mergeById's base).
+        _saveBase: function(kind, doc) {
+            return putInStore(STORES.SYNC_STATUS, this._baseRecord(kind, doc));
+        },
+
+        _baseRecord: function(kind, doc) {
+            const value = {};
+            for (const field of Object.keys(DOCUMENTS[kind].stores)) value[field] = doc[field] || [];
+            return { key: `base_${kind}`, value };
+        },
+
+        // Push a whole document (Todos, Discussions) without clobbering a newer
+        // cloud copy: fetch it, merge it with this device's (mergeById), take the
+        // cloud's side into the local store, then push the merge. Returns
+        // { doc, settled }, or null when an edit landed during the merge (its own
+        // push carries it). Throws when the push failed.
+        _pushDocument: async function(kind) {
+            const { route, stores, merged } = DOCUMENTS[kind];
+            const generation = cacheGeneration;
+            const writes = this._writes[kind];
+            const res = await authenticatedFetch(route);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            let cloud = await res.json();
+            const base = await getFromStore(STORES.SYNC_STATUS, `base_${kind}`);
+            // The server answers a missing or unreadable file as an empty document.
+            // Against a base that held records, take it as unreadable, not as
+            // everything deleted elsewhere: push this device's copy over it.
+            const fields = Object.keys(stores);
+            if (base && fields.every(f => !(cloud[f] || []).length) && fields.some(f => (base.value[f] || []).length)) {
+                console.warn(`The cloud ${kind} document came back empty; keeping this device's copy`);
+                cloud = base.value;
+            }
+            const doc = {};
+            const seen = {};
+            const deltas = [];
+            for (const [field, store] of Object.entries(stores)) {
+                const local = await getAllFromStore(store);
+                ({ merged: doc[field], seen: seen[field] } = mergeById(local, cloud[field] || [], base && base.value[field]));
+                const byId = new Map(local.map(r => [r.id, canonical(r)]));
+                const ids = new Set(doc[field].map(r => r.id));
+                const puts = doc[field].filter(r => byId.get(r.id) !== canonical(r));
+                const drops = local.filter(r => !ids.has(r.id)).map(r => r.id);
+                if (puts.length || drops.length) deltas.push([store, puts, drops]);
+            }
+            if (writes !== this._writes[kind]) return null;
+            sameAccount(generation);
+            // Same tick as the check, so an edit's own write lands after these
+            // With the base they imply, in one transaction: a base ahead of the
+            // local copy would pass a stale record off as this device's edit
+            const deletes = {}, puts = { [STORES.SYNC_STATUS]: [this._baseRecord(kind, seen)] };
+            for (const [store, put, drop] of deltas) {
+                deletes[store] = drop;
+                puts[store] = put;
+            }
+            await bulkWrite(deletes, puts);
+            const pushed = await authenticatedFetch(route, { method: 'POST', body: JSON.stringify(doc) });
+            if (!pushed.ok) throw new Error(`HTTP ${pushed.status}`);
+            sameAccount(generation);
+            await this._saveBase(kind, doc);
+            if (deltas.length) window.dispatchEvent(new CustomEvent(merged));
+            // Settled: no edit begun since the push started, written or not
+            return { doc, settled: writes === this._writes[kind] };
         },
 
         // Run a plugin's cloud load and settle its first-load gate, however it ends.
@@ -2177,19 +2369,15 @@
             this._todoSyncTimer = null;
             if (!authStatus || !authStatus.logged_in || !isOnline) return;
             try {
-                const todos = await getAllFromStore(STORES.TODOS);
-                const lists = await getAllFromStore(STORES.TODO_LISTS);
-                const res = await authenticatedFetch('/api/todos/sync', {
-                    method: 'POST',
-                    body: JSON.stringify({ todos, lists })
-                });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const pushed = await this._pushDocument('todo');
+                if (!pushed) return;
+                const { doc, settled } = pushed;
                 // Remote now matches what we just wrote — record the signature so the
                 // next auto-refresh poll recognizes our own change and skips a redraw.
-                this._lastTodoSignature = this._todoSignature(todos, lists);
+                this._lastTodoSignature = this._todoSignature(doc.todos, doc.lists);
                 // An edit made while this push was in flight has its own timer and
                 // stays pending; only a push with nothing queued behind it clears.
-                if (!this._todoSyncTimer) this._todoSyncPending = false;
+                if (!this._todoSyncTimer && settled) await this._setPending('todo', false);
                 this._todoSyncFailures = 0;
             } catch (e) {
                 // Stay pending and retry: clearing the flag here would let the next
@@ -2233,6 +2421,8 @@
             try {
                 const res = await authenticatedFetch('/api/todos/sync');
                 if (!res.ok) return false;
+                // An edit may have started while the request was in flight
+                if (this._todoSyncPending) return false;
                 const payload = await res.json();
                 const remoteTodos = payload.todos || [];
                 const remoteLists = payload.lists || [];
@@ -2241,20 +2431,18 @@
 
                 const localTodos = await getAllFromStore(STORES.TODOS);
                 const localLists = await getAllFromStore(STORES.TODO_LISTS);
+                // Final guard: a local edit may have landed during the reads above
+                if (this._todoSyncPending) return false;
                 const remoteTodoIds = new Set(remoteTodos.map(t => t.id));
                 const remoteListIds = new Set(remoteLists.map(l => l.id));
-                for (const t of localTodos) {
-                    if (remoteTodoIds.has(t.id)) continue;
-                    sameAccount(generation);
-                    await deleteFromStore(STORES.TODOS, t.id);
-                }
-                for (const l of localLists) {
-                    if (remoteListIds.has(l.id)) continue;
-                    sameAccount(generation);
-                    await deleteFromStore(STORES.TODO_LISTS, l.id);
-                }
                 sameAccount(generation);
-                await bulkPut({ [STORES.TODOS]: remoteTodos, [STORES.TODO_LISTS]: remoteLists });
+                // Same tick as the guard, so an edit's own write lands after these
+                await Promise.all([
+                    bulkDelete(STORES.TODOS, localTodos.filter(t => !remoteTodoIds.has(t.id)).map(t => t.id)),
+                    bulkDelete(STORES.TODO_LISTS, localLists.filter(l => !remoteListIds.has(l.id)).map(l => l.id)),
+                    bulkPut({ [STORES.TODOS]: remoteTodos, [STORES.TODO_LISTS]: remoteLists }),
+                    this._saveBase('todo', payload),
+                ]);
                 this._lastTodoSignature = sig;
                 return true;
             } catch (e) {
@@ -2283,6 +2471,8 @@
                     [STORES.TODOS]: syncPayload.todos || [],
                     [STORES.TODO_LISTS]: syncPayload.lists || [],
                 });
+                sameAccount(generation);
+                await this._saveBase('todo', syncPayload);
                 return true;
             } catch (e) {
                 console.error('Todo load from cloud failed:', e);
@@ -2401,14 +2591,11 @@
             this._discussionSyncTimer = null;
             if (!authStatus || !authStatus.logged_in || !isOnline) return;
             try {
-                const discussions = await getAllFromStore(STORES.DISCUSSIONS);
-                const res = await authenticatedFetch('/api/discussions/sync', {
-                    method: 'POST',
-                    body: JSON.stringify({ discussions })
-                });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                this._lastDiscussionSignature = this._discussionSignature(discussions);
-                if (!this._discussionSyncTimer) this._discussionSyncPending = false;
+                const pushed = await this._pushDocument('discussion');
+                if (!pushed) return;
+                const { doc, settled } = pushed;
+                this._lastDiscussionSignature = this._discussionSignature(doc.discussions);
+                if (!this._discussionSyncTimer && settled) await this._setPending('discussion', false);
                 this._discussionSyncFailures = 0;
             } catch (e) {
                 this._discussionSyncFailures = (this._discussionSyncFailures || 0) + 1;
@@ -2459,6 +2646,8 @@
                 await bulkDelete(STORES.DISCUSSIONS, toDelete);  // one transaction, not N
                 sameAccount(generation);
                 await bulkPut({ [STORES.DISCUSSIONS]: remote });
+                sameAccount(generation);
+                await this._saveBase('discussion', payload);
                 this._lastDiscussionSignature = sig;
                 return true;
             } catch (e) {
@@ -2633,6 +2822,7 @@
             this._travelSyncTimer = null;
             if (!authStatus || !authStatus.logged_in || !isOnline) return;
             const generation = cacheGeneration;
+            const writes = this._writes.travel;
             try {
                 const trips = await getAllFromStore(STORES.TRIPS);
                 const res = await authenticatedFetch('/api/travel/sync', {
@@ -2641,18 +2831,21 @@
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const payload = await res.json();
-                // An edit made while this was in flight keeps the local copy (and its
-                // pending entries) until the next sync, which carries it.
-                if (!this._travelSyncTimer) {
+                // An edit made while this was in flight (begun, if not yet written or
+                // queued) keeps the local copy and its pending entries until the next
+                // sync, which carries it.
+                if (!this._travelSyncTimer && writes === this._writes.travel) {
                     const merged = payload.trips || trips;
                     const mergedIds = new Set(merged.map(t => t.id));
                     sameAccount(generation);
-                    await bulkDelete(STORES.TRIPS, trips.filter(t => !mergedIds.has(t.id)).map(t => t.id));
-                    sameAccount(generation);
-                    await bulkPut({ [STORES.TRIPS]: merged });
+                    // Same tick as the check, so an edit's own write lands after these
+                    await Promise.all([
+                        bulkDelete(STORES.TRIPS, trips.filter(t => !mergedIds.has(t.id)).map(t => t.id)),
+                        bulkPut({ [STORES.TRIPS]: merged }),
+                    ]);
                     await this._mergeTravelHistory(payload.history, payload.reset, generation);
                     this._lastTravelSignature = this._travelSignature(merged);
-                    this._travelSyncPending = false;
+                    if (writes === this._writes.travel) await this._setPending('travel', false);
                     if (this._travelSignature(trips) !== this._lastTravelSignature) {
                         window.dispatchEvent(new CustomEvent('acquacotta-travel-merged'));
                     }
@@ -2739,6 +2932,8 @@
                 await bulkDelete(STORES.DISCUSSIONS, toDelete);
                 sameAccount(generation);
                 await bulkPut({ [STORES.DISCUSSIONS]: remote });
+                sameAccount(generation);
+                await this._saveBase('discussion', payload);
                 return true;
             } catch (e) {
                 console.error('Discussion load from cloud failed:', e);
