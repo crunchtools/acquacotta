@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Travel: on a phone, a closed itinerary card's step chip (Depart, Arrive, Check In…) was
+  outlined in the type's colour instead of the green start / slate end the desktop table
+  uses, so a day's itinerary was harder to scan. Both now come from one helper.
+
 ## [2.39.1] - 2026-12-05
 
 ### Changed

@@ -1150,4 +1150,14 @@ test('opening an item does not replace the remembered sub-tab', {
     assert.deepEqual(await rememberedSubTab(page, 'todos'), ['list', 'pro']);
 });
 
+test('a phone card colours its step chip by start and end, like the table', {}, async ({ page }) => {
+    const steps = await page.evaluate(() => {
+        const item = (step, type) => ({ id: step, date: '2026-12-06', type, step, status: 'Paid' });
+        const html = renderItinerary({ items: [item('Depart', 'Flight'), item('Check Out', 'Lodging')] });
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        return [...doc.querySelectorAll('.travel-item-card .ev-step')].map(el => el.className);
+    });
+    assert.deepEqual(steps, ['ev ev-step st sp-start', 'ev ev-step st sp-end']);
+});
+
 run(tests);
