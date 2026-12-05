@@ -72,9 +72,17 @@ async function openPage(browser, baseUrl, cfg) {
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
 
     const cdnStub = fs.readFileSync(path.join(HARNESS, 'cdn_stub.js'), 'utf8');
+    // cfg.stallApi: /api/* requests never answer; `stalled` lists their paths.
+    // The service worker would fetch them itself, out of this page's sight.
+    const stalled = [];
+    if (cfg.stallApi) await page.setBypassServiceWorker(true);
     await page.setRequestInterception(true);
     page.on('request', req => {
         const url = new URL(req.url());
+        if (cfg.stallApi && url.origin === baseUrl && url.pathname.startsWith('/api/')) {
+            stalled.push(url.pathname);
+            return;
+        }
         if (url.origin === baseUrl) return req.continue();
         if (req.resourceType() === 'script') return req.respond({ contentType: 'text/javascript', body: cdnStub });
         if (req.resourceType() === 'stylesheet') return req.respond({ contentType: 'text/css', body: '' });
@@ -88,7 +96,7 @@ async function openPage(browser, baseUrl, cfg) {
         settings: {},
         ...cfg,
     });
-    return { page, context, errors };
+    return { page, context, errors, stalled };
 }
 
 // Boot is done once loadSettings() has rendered the tab order list and, unless the

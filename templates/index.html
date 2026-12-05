@@ -2949,6 +2949,19 @@
         const ROUTES = {};
         const PENDING_ROUTE_KEY = 'acquacotta_pending_route';
 
+        // Plugin tabs paint from the on-device cache before any network call, then
+        // refresh in the background (#300). Each tab registers beside its own code
+        // and the startup sequence at the end runs them, so a new plugin needs no
+        // change there:
+        //   PLUGIN_TABS[view] = {
+        //     paint(): render from IndexedDB only, never the network
+        //     sync():  (optional) pull the cloud copy and re-render; started once
+        //              auth is known, never awaited by the first paint
+        //     edits:   (optional) the Storage kind whose edits wait for sync()'s
+        //              cloud load, so one made on the painted cache isn't lost
+        //   }
+        const PLUGIN_TABS = {};
+
         function activeView() {
             return document.querySelector('nav button.active')?.dataset.view || '';
         }
@@ -6728,14 +6741,28 @@
 
         function escTodo(s) { return escapeHtml(s); }
 
-        async function loadTodos() {
+        PLUGIN_TABS.todos = {
+            edits: 'todo',
+            // The type dropdowns ask the network, so they refresh in sync() instead.
+            paint: () => loadTodos({ refreshTypes: false }),
+            sync: async () => {
+                // Signed out it answers false at once, which opens the edits up.
+                await Storage.loadTodosFromCloud();
+                await loadTodos();
+                if (!authStatus.logged_in) return;
+                await Storage.seedTodoSignature();
+                startTodoAutoRefresh();
+            },
+        };
+
+        async function loadTodos({ refreshTypes = true } = {}) {
             const lists = await Storage.getTodoLists();
             const todos = await Storage.getTodos();
 
-            // Ensure at least one list exists
-            if (lists.length === 0) {
+            // Ensure at least one list exists, once the cloud copy is known to have none
+            if (lists.length === 0 && Storage.canSeedTodos()) {
                 await Storage.createTodoList({ name: 'General' });
-                return loadTodos();
+                return loadTodos({ refreshTypes });
             }
 
             // A remembered list may have been deleted since, here or elsewhere
@@ -6812,12 +6839,14 @@
                 compContainer.style.display = 'none';
             }
 
-            // Populate edit modal list dropdown
+            // Populate edit modal list dropdown, keeping the list an open dialog chose
             const editListSelect = document.getElementById('todo-edit-list');
+            const chosenList = editListSelect.value;
             editListSelect.innerHTML = lists.map(l => `<option value="${l.id}">${escTodo(l.name)}</option>`).join('');
+            if (lists.some(l => l.id === chosenList)) editListSelect.value = chosenList;
 
-            // Refresh type dropdowns so todo items are current
-            await populateTypeDropdowns();
+            // Refresh type dropdowns so todo items are current (asks /api/plugins)
+            if (refreshTypes) await populateTypeDropdowns();
         }
 
         async function buildPomodoroTimeMap() {
@@ -7274,6 +7303,9 @@
             }
             return tickets.sort((a, b) => (b.last_updated || '').localeCompare(a.last_updated || ''));
         }
+
+        // RT refreshes when its tab is shown (showView), not at startup.
+        PLUGIN_TABS.rt = { paint: () => loadTickets() };
 
         async function loadTickets() {
             rtTickets = await Storage.getTickets();
@@ -8722,6 +8754,18 @@
             }
         }
 
+        PLUGIN_TABS.discussions = {
+            edits: 'discussion',
+            paint: () => loadDiscussions(),
+            sync: async () => {
+                await Storage.loadDiscussionsFromCloud();
+                if (!authStatus.logged_in) return;
+                await loadDiscussions();
+                await Storage.seedDiscussionSignature();
+                startDiscussionAutoRefresh();
+            },
+        };
+
         async function loadDiscussions() {
             const discussions = await Storage.getDiscussions();
 
@@ -9196,6 +9240,18 @@
         function travelLinkify(text) {
             return AcquacottaUtils.linkifyText(text || '').replace(/\n/g, '<br>');
         }
+
+        PLUGIN_TABS.travel = {
+            edits: 'travel',
+            paint: () => loadTravel(),
+            sync: async () => {
+                await Storage.loadTravelFromCloud();
+                if (!authStatus.logged_in) return;
+                await loadTravel();
+                await Storage.seedTravelSignature();
+                startTravelAutoRefresh();
+            },
+        };
 
         async function loadTravel() {
             document.querySelectorAll('#travel-filter-bar button').forEach(b =>
@@ -10035,47 +10091,12 @@
             return { type: value, linked_todo_id: null };
         }
 
-        (async () => {
-            // Phase 1: Open IndexedDB and load settings (no network, sub-ms).
-            // This lets the UI render with correct timezone/date format immediately.
-            await Storage.openDatabase();
-            await loadSettings();
-            // Each tab's last sub-tab, before anything renders one
-            await Promise.all([restoreSubTabs(), restoreTicketStatusFilter()]);
+        // The last /api/plugins answer, on this device only (never synced), so the
+        // tabs that exist don't wait on the network at startup.
+        const PLUGIN_LIST_KEY = 'plugin_list';
 
-            // Phase 2: Run auth (network) and view rendering (IndexedDB) in parallel.
-            await Promise.all([
-                checkAuthStatus(),
-                loadWeeklyOverview()
-            ]);
-
-            // Phase 2b: Apply the user's own plugin choices to the UI.
-            //
-            // Plugin enablement is per-user and the client is authoritative: storage
-            // is resolved per-user server-side (spec 007) and extensions come from the
-            // user's own plugin_state_<id> setting (spec 008). We no longer POST toggle
-            // to mutate shared server state on page load — that reconfigured the app for
-            // every user. We just reflect the current user's choices in the UI.
-            try {
-                const pluginData = await Storage.pluginFetch('/api/plugins').then(r => r.json());
-                updateExtensionTabs(pluginData.plugins);
-            } catch (e) { /* offline — use server defaults */ }
-
-            // Opened from the share sheet (or ?view=social): now that auth is known,
-            // load channels; the shared link is already in the text.
-            if (socialOpenedFromURL && document.getElementById('social-view').classList.contains('active')) {
-                socialOnShow();
-            }
-
-            // Open the deep link's sub-view or item; reads the IndexedDB cache, so
-            // it doesn't wait for the cloud sync below.
-            if (initialRoute) await applyRoute(initialRoute);
-
-            // Phase 3: Sync cloud data then render todos once with fresh state.
-            if (authStatus.logged_in) {
-                await Storage.loadTodosFromCloud();
-            }
-            // Restore per-list/per-person sort preferences (persisted in settings, synced to backend)
+        async function restoreSortOrders() {
+            // Per-list/per-person sort preferences (persisted in settings, synced to backend)
             try {
                 const _settings = await Storage.getSettings();
                 todoSortOrders = _settings.todo_sort_orders || {};
@@ -10085,28 +10106,59 @@
                 rtSortOrders = _settings.rt_sort_orders || {};
                 rtSortOrder = rtSortOrders[rtSelectedQueue] || 'updated';
             } catch (e) { /* fall back to defaults */ }
-            await loadTodos();
-            // Discussions render from the IndexedDB cache first (offline-first) — the
-            // cloud refresh below never blocks this initial paint.
-            await loadDiscussions();
-            await loadTravel();
-            // Start auto-refresh so out-of-band (MCP) changes appear without a manual reload
-            if (authStatus.logged_in) {
-                await Storage.seedTodoSignature();
-                startTodoAutoRefresh();
-                // Offline-first: the cache already painted above; pull the cloud copy in
-                // the background and re-render when it lands, rather than awaiting it.
-                Storage.loadTravelFromCloud().then(async () => {
-                    await loadTravel();
-                    await Storage.seedTravelSignature();
-                    startTravelAutoRefresh();
-                });
-                Storage.loadDiscussionsFromCloud().then(async () => {
-                    await loadDiscussions();
-                    await Storage.seedDiscussionSignature();
-                    startDiscussionAutoRefresh();
-                });
+        }
+
+        async function loadPluginTabs() {
+            try {
+                const pluginData = await Storage.pluginFetch('/api/plugins').then(r => r.json());
+                updateExtensionTabs(pluginData.plugins);
+                if (pluginData.plugins) Storage.putCached(SUBTAB_STORE, PLUGIN_LIST_KEY, pluginData.plugins)
+                    .catch(e => console.warn('Could not remember the plugin list:', e));
+            } catch (e) { /* offline — keep the last session's tabs */ }
+        }
+
+        function eachPluginTab(step) {
+            return Promise.all(Object.entries(PLUGIN_TABS).filter(([, tab]) => tab[step]).map(([view, tab]) =>
+                Promise.resolve().then(() => tab[step]()).catch(e => console.warn(`The ${view} tab could not ${step}:`, e))));
+        }
+
+        (async () => {
+            // Phase 1: IndexedDB only, no network. Every tab paints from the cache
+            // here, so a reload never shows an empty list while the cloud loads.
+            await Storage.openDatabase();
+            await loadSettings();
+            // Each tab's last sub-tab, then its sort, before anything renders one
+            await Promise.all([restoreSubTabs(), restoreTicketStatusFilter()]);
+            // A deep link's sub-tab (#rt/queue/Web) wins, so the first paint is
+            // already that one; applyRoute below opens items once auth is known.
+            const linkedTab = initialRoute && AcquacottaUtils.subTabOf(ROUTES[initialRoute.view]?.tabs, initialRoute.kind, initialRoute.id);
+            if (linkedTab) ROUTES[initialRoute.view].restore?.(...linkedTab);
+            await restoreSortOrders();
+            // Plugin enablement is per-user and the client is authoritative: storage
+            // is resolved per-user server-side (spec 007) and extensions come from the
+            // user's own plugin_state_<id> setting (spec 008). Until /api/plugins
+            // answers, the last session's list decides which tabs show.
+            try { updateExtensionTabs(await Storage.getCached(SUBTAB_STORE, PLUGIN_LIST_KEY)); } catch (e) { /* first load */ }
+            Storage.holdEditsUntilFirstLoad(Object.values(PLUGIN_TABS).map(tab => tab.edits).filter(Boolean));
+            await Promise.all([loadWeeklyOverview(), eachPluginTab('paint')]);
+
+            // Phase 2: network. Each plugin's cloud copy loads in the background as
+            // soon as auth is known and re-renders its own tab when it lands; the
+            // header shows "Syncing…" meanwhile. /api/plugins waits for auth too:
+            // the credentials it sends are loaded there, and it answers per user.
+            await checkAuthStatus();
+            eachPluginTab('sync');
+            await loadPluginTabs();
+
+            // Opened from the share sheet (or ?view=social): now that auth is known,
+            // load channels; the shared link is already in the text.
+            if (socialOpenedFromURL && document.getElementById('social-view').classList.contains('active')) {
+                socialOnShow();
             }
+
+            // Open the deep link's sub-view or item; reads the IndexedDB cache, so
+            // it doesn't wait for the cloud sync.
+            if (initialRoute) await applyRoute(initialRoute);
         })();
     </script>
 </body>

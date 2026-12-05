@@ -126,6 +126,15 @@
     // (ephemeral) next to it and sent with every request, never stored server-side.
     const BACKEND_CREDENTIAL_FIELDS = ['pcloud_token', 'pcloud_api_host'];
 
+    // Once the page holds a synced plugin's edits (holdEditsUntilFirstLoad), they
+    // wait for its first cloud load (#300). The tabs paint from the cache before
+    // auth answers, and an edit made then would be overwritten by that load, or
+    // (Todos and Discussions push a full replace) pushed over a newer cloud copy.
+    // A load that never answers holds them this long at most; the pending flag
+    // then keeps it off the edit.
+    const FIRST_LOAD_WAIT_MS = 15000;
+    const firstLoads = {};
+
     // Storage state
     let db = null;
     let authStatus = null;
@@ -946,6 +955,7 @@
                 if (authStatus && authStatus.logged_in) {
                     this.syncToSheets();
                     // Flush any discussion edits made while offline (they're pending).
+                    if (this._todoSyncPending) this.syncTodosToCloud();
                     if (this._discussionSyncPending) this.syncDiscussionsToCloud();
                     if (this._travelSyncPending) this.syncTravelToCloud();
                 }
@@ -1767,6 +1777,7 @@
         },
 
         createTodo: async function(data) {
+            await this._beforeWrite('todo');
             const existing = await getAllFromStore(STORES.TODOS);
             const maxOrder = existing.reduce((m, t) => Math.max(m, t.sort_order ?? 0), 0);
             const todo = {
@@ -1787,6 +1798,7 @@
         },
 
         updateTodo: async function(id, data) {
+            await this._beforeWrite('todo');
             const existing = await getFromStore(STORES.TODOS, id);
             if (!existing) return null;
             const updated = { ...existing, ...data };
@@ -1796,6 +1808,7 @@
         },
 
         completeTodo: async function(id) {
+            await this._beforeWrite('todo');
             const existing = await getFromStore(STORES.TODOS, id);
             if (!existing) return null;
             existing.status = 'completed';
@@ -1806,6 +1819,7 @@
         },
 
         uncompleteTodo: async function(id) {
+            await this._beforeWrite('todo');
             const existing = await getFromStore(STORES.TODOS, id);
             if (!existing) return null;
             existing.status = 'pending';
@@ -1816,6 +1830,7 @@
         },
 
         deleteTodo: async function(id) {
+            await this._beforeWrite('todo');
             await deleteFromStore(STORES.TODOS, id);
             this._debounceTodoSync();
             return { status: 'ok' };
@@ -1829,6 +1844,7 @@
         },
 
         createTodoList: async function(data) {
+            await this._beforeWrite('todo');
             const lists = await getAllFromStore(STORES.TODO_LISTS);
             const list = {
                 id: generateUUID(),
@@ -1841,6 +1857,7 @@
         },
 
         updateTodoList: async function(id, data) {
+            await this._beforeWrite('todo');
             const existing = await getFromStore(STORES.TODO_LISTS, id);
             if (!existing) return null;
             const updated = { ...existing, ...data };
@@ -1850,6 +1867,7 @@
         },
 
         deleteTodoList: async function(id) {
+            await this._beforeWrite('todo');
             await deleteFromStore(STORES.TODO_LISTS, id);
             // Orphan todos in this list → set list_id to null
             const todos = await getAllFromStore(STORES.TODOS);
@@ -1861,6 +1879,50 @@
             }
             this._debounceTodoSync();
             return { status: 'ok' };
+        },
+
+        // Every local edit to a synced plugin's records starts here: wait for its
+        // first cloud load, then mark the edit pending BEFORE it is written, so no
+        // load or poll lands between the write and the flag.
+        _beforeWrite: async function(kind) {
+            const first = firstLoads[kind];
+            if (first) {
+                let timer;
+                await Promise.race([first.done, new Promise(resolve => { timer = setTimeout(resolve, FIRST_LOAD_WAIT_MS); })]);
+                clearTimeout(timer);
+            }
+            if (authStatus && authStatus.logged_in) this[`_${kind}SyncPending`] = true;
+        },
+
+        // Run a plugin's cloud load and settle its first-load gate, however it ends.
+        // `ok` records whether this device has seen the cloud copy (or has none to
+        // see, signed out), the condition for seeding defaults into an empty store.
+        _settleLoad: async function(kind, load) {
+            const first = firstLoads[kind];
+            try {
+                const result = await load();
+                if (first && (result || (authStatus && !authStatus.logged_in))) first.ok = true;
+                return result;
+            } finally {
+                // Before auth answers a load can't run: that one opens nothing.
+                if (first && authStatus) first.settle();
+            }
+        },
+
+        // Called at startup, before the cache paint makes the tabs editable.
+        holdEditsUntilFirstLoad: function(kinds) {
+            for (const kind of kinds) {
+                if (firstLoads[kind]) continue;
+                let settle;
+                const done = new Promise(resolve => { settle = resolve; });
+                firstLoads[kind] = { done, settle, ok: false };
+            }
+        },
+
+        // A "General" list may be created only once the cloud copy is known to
+        // have none; seeded sooner, it is pushed over the user's real lists.
+        canSeedTodos: function() {
+            return !firstLoads.todo || firstLoads.todo.ok;
         },
 
         // Todos Sync (debounced push of local todo/list changes to the cloud backend)
@@ -1962,11 +2024,18 @@
         },
 
         loadTodosFromCloud: async function() {
+            return this._settleLoad('todo', () => this._loadTodosFromCloud());
+        },
+
+        _loadTodosFromCloud: async function() {
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
+            // The cached list is editable before this lands: don't clobber an unsynced edit
+            if (this._todoSyncPending) return false;
             try {
                 const res = await authenticatedFetch('/api/todos/sync');
                 if (!res.ok) return false;
                 const syncPayload = await res.json();
+                if (this._todoSyncPending) return false;  // re-check after the await
                 // The todos plugin's data (todos + their lists) commits atomically.
                 await bulkPut({
                     [STORES.TODOS]: syncPayload.todos || [],
@@ -1990,6 +2059,7 @@
         },
 
         createDiscussion: async function(data) {
+            await this._beforeWrite('discussion');
             const existing = await getAllFromStore(STORES.DISCUSSIONS);
             const maxOrder = existing.reduce((m, d) => Math.max(m, d.sort_order ?? 0), 0);
             const discussion = {
@@ -2013,6 +2083,7 @@
         },
 
         updateDiscussion: async function(id, data) {
+            await this._beforeWrite('discussion');
             const existing = await getFromStore(STORES.DISCUSSIONS, id);
             if (!existing) return null;
             const updated = { ...existing, ...data };
@@ -2022,6 +2093,7 @@
         },
 
         markDiscussed: async function(id, outcome) {
+            await this._beforeWrite('discussion');
             const existing = await getFromStore(STORES.DISCUSSIONS, id);
             if (!existing) return null;
             existing.status = 'discussed';
@@ -2033,6 +2105,7 @@
         },
 
         reopenDiscussion: async function(id) {
+            await this._beforeWrite('discussion');
             const existing = await getFromStore(STORES.DISCUSSIONS, id);
             if (!existing) return null;
             existing.status = 'open';
@@ -2043,6 +2116,7 @@
         },
 
         deleteDiscussion: async function(id) {
+            await this._beforeWrite('discussion');
             await deleteFromStore(STORES.DISCUSSIONS, id);
             this._debounceDiscussionSync();
             return { status: 'ok' };
@@ -2051,6 +2125,7 @@
         // Reorder many discussions in one bulk write (one transaction, one sync),
         // so dragging in a long list doesn't fan out into N serial transactions.
         reorderDiscussions: async function(orderedIds) {
+            await this._beforeWrite('discussion');
             const all = await getAllFromStore(STORES.DISCUSSIONS);
             const byId = {};
             all.forEach(d => { byId[d.id] = d; });
@@ -2172,6 +2247,7 @@
         // locally. The server writes the real history entry when the sync lands.
         // `reverts` names the history entry this save undoes (see undoTravelEntry).
         saveTrip: async function(trip, { reverts = null } = {}) {
+            await this._beforeWrite('travel');
             const before = trip.id ? this._normalizeTrip(await getFromStore(STORES.TRIPS, trip.id)) : null;
             const now = new Date().toISOString();
             const record = { status: 'planned', on_family_calendar: true, items: [], ...trip,
@@ -2183,6 +2259,7 @@
         },
 
         deleteTrip: async function(id, { reverts = null } = {}) {
+            await this._beforeWrite('travel');
             const before = await getFromStore(STORES.TRIPS, id);
             if (!before) return { status: 'ok' };
             await deleteFromStore(STORES.TRIPS, id);
@@ -2324,7 +2401,11 @@
 
         // Pull the cloud copy (trips and history). With `onlyIfChanged`, skip the
         // write when the trips match the last known signature (the 30s poll).
-        loadTravelFromCloud: async function({ onlyIfChanged = false } = {}) {
+        loadTravelFromCloud: async function(options) {
+            return this._settleLoad('travel', () => this._loadTravelFromCloud(options));
+        },
+
+        _loadTravelFromCloud: async function({ onlyIfChanged = false } = {}) {
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
             if (this._travelSyncPending) return false;  // don't clobber an unsynced local edit
             try {
@@ -2350,6 +2431,10 @@
         },
 
         loadDiscussionsFromCloud: async function() {
+            return this._settleLoad('discussion', () => this._loadDiscussionsFromCloud());
+        },
+
+        _loadDiscussionsFromCloud: async function() {
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
             if (this._discussionSyncPending) return false;  // don't clobber an unsynced local edit
             try {

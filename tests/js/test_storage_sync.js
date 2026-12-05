@@ -23,7 +23,8 @@ const SYNC = 'POST /api/todos/sync';
 const POLL = 'GET /api/todos/sync';
 
 const tests = [];
-const test = (name, fn) => tests.push({ name, fn });
+// opts.preAuth: the test starts before Storage.init, as the page's cache paint does.
+const test = (name, fn, opts = {}) => tests.push({ name, fn, opts });
 
 const state = page => page.evaluate(() => ({
     pending: !!Storage._todoSyncPending,
@@ -55,6 +56,11 @@ async function finishHeldPush(page, status) {
         return window.__push;
     }, SYNC, status);
 }
+
+const signIn = page => page.evaluate(async () => {
+    await Storage.init({ google_configured: true });
+    await Storage.whenInitialSyncDone();
+});
 
 const createTodo = (page, title) => page.evaluate(t => Storage.createTodo({ title: t }), title);
 const todoTitles = page => page.evaluate(async () => (await Storage.getTodos()).map(t => t.title));
@@ -153,6 +159,82 @@ test('a poll with nothing pending reconciles local todos to the cloud copy', asy
     assert.equal(await page.evaluate(() => Storage.refreshTodosFromCloudIfChanged()), true);
     assert.equal(await page.evaluate(r => __net.count(r), POLL), 1);
     assert.deepEqual(await todoTitles(page), []);
+});
+
+test('the startup cloud load skips an edit made on the cached list while it was in flight', async ({ page }) => {
+    // The cached list paints before this lands (#300), so the user can edit first.
+    await page.evaluate(r => {
+        __net.respond(r, 200, { todos: [{ id: 'c1', title: 'cloud', status: 'pending' }], lists: [] });
+        __net.hold(r);
+        window.__load = Storage.loadTodosFromCloud();
+    }, POLL);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POLL);
+    await createTodo(page, 'edited on the cache');
+    await page.evaluate(r => __net.release(r), POLL);
+    assert.equal(await page.evaluate(() => window.__load), false);
+    assert.deepEqual(await todoTitles(page), ['edited on the cache']);
+    // And with the edit still unpushed, the next load doesn't ask the cloud at all.
+    assert.equal(await page.evaluate(() => Storage.loadTodosFromCloud()), false);
+    assert.equal(await page.evaluate(r => __net.count(r), POLL), 1);
+});
+
+// #300: the tabs paint from the cache, and are editable, before auth answers.
+test('an edit made before auth waits for the first cloud load, then lands on top of it', async ({ page }) => {
+    // Before, the edit wasn't pending (no auth yet) and the load's full replace deleted it.
+    await page.evaluate(async () => {
+        await Storage.openDatabase();
+        Storage.holdEditsUntilFirstLoad(['discussion']);
+        __net.respond('GET /api/discussions/sync', 200, { discussions: [{ id: 'c1', topic: 'from the cloud', status: 'open' }] });
+        window.__edit = Storage.createDiscussion({ topic: 'made before auth' });
+    });
+    await signIn(page);
+    await page.evaluate(() => Storage.loadDiscussionsFromCloud());
+    await page.evaluate(() => window.__edit);
+    const topics = await page.evaluate(async () => (await Storage.getDiscussions()).map(d => d.topic).sort());
+    assert.deepEqual(topics, ['from the cloud', 'made before auth']);
+    assert.equal(await page.evaluate(() => Storage._discussionSyncPending), true, 'the edit still pushes');
+}, { preAuth: true });
+
+test('a fresh device seeds no default list until the first load, and an add during it keeps the cloud lists', async ({ page }) => {
+    await page.evaluate(r => {
+        Storage.holdEditsUntilFirstLoad(['todo']);
+        __net.respond(r, 200, { todos: [], lists: [{ id: 'L1', name: 'Work', order: 0 }] });
+        __net.hold(r);
+        window.__load = Storage.loadTodosFromCloud();
+    }, POLL);
+    assert.equal(await page.evaluate(() => Storage.canSeedTodos()), false);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POLL);
+    await page.evaluate(() => { window.__add = Storage.createTodo({ title: 'added during the load' }); });
+    await page.evaluate(r => __net.release(r), POLL);
+    assert.equal(await page.evaluate(() => window.__load), true);
+    await page.evaluate(() => window.__add);
+    assert.equal(await page.evaluate(() => Storage.canSeedTodos()), true, 'the cloud copy is known now');
+    assert.deepEqual(await todoTitles(page), ['added during the load']);
+    await fireOnly(page);
+    const pushed = await page.evaluate(r => __net.calls.filter(c => c.route === r).pop().body, SYNC);
+    assert.deepEqual(pushed.lists.map(l => l.name), ['Work'], 'the push carries the cloud lists, no seeded General');
+});
+
+test('each synced plugin marks an edit pending before writing it', async ({ page }) => {
+    const pendingAtWrite = await page.evaluate(async () => {
+        const seen = {};
+        const put = IDBObjectStore.prototype.put;
+        const flags = { todos: '_todoSyncPending', discussions: '_discussionSyncPending', trips: '_travelSyncPending' };
+        IDBObjectStore.prototype.put = function(...args) {
+            if (flags[this.name] && !(this.name in seen)) seen[this.name] = !!Storage[flags[this.name]];
+            return put.apply(this, args);
+        };
+        try {
+            Object.values(flags).forEach(f => { Storage[f] = false; });
+            await Storage.createTodo({ title: 't' });
+            await Storage.createDiscussion({ topic: 'd' });
+            await Storage.saveTrip({ name: 'trip' });
+        } finally {
+            IDBObjectStore.prototype.put = put;
+        }
+        return seen;
+    });
+    assert.deepEqual(pendingAtWrite, { todos: true, discussions: true, trips: true });
 });
 
 // Travel: the push carries the history cursor and takes in the server's merge.
@@ -422,11 +504,10 @@ test("Social's localStorage copy moves into IndexedDB on upgrade", async ({ page
             const errors = [];
             page.on('pageerror', err => errors.push(err.message));
             await page.goto(baseUrl + '/', { waitUntil: 'load' });
-            await page.evaluate(async () => {
-                await Storage.init({ google_configured: true });
-                await Storage.whenInitialSyncDone();
-            });
-            assert.equal(await page.evaluate(() => Storage.getAuthStatus().logged_in), true, 'harness login did not take');
+            if (!t.opts.preAuth) {
+                await signIn(page);
+                assert.equal(await page.evaluate(() => Storage.getAuthStatus().logged_in), true, 'harness login did not take');
+            }
             await t.fn({ page });
             assert.deepEqual(errors, [], 'page threw');
             console.log(`  ✓ ${t.name}`);

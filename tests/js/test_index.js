@@ -9,6 +9,11 @@ const {
     run, navOrder, listOrder, savedTabOrders, focusedTab, activeView, labels, panelHome, panelHidden,
 } = require('./index_harness/harness');
 
+// Extension plugins as /api/plugins lists them, the named ones turned off.
+const PLUGINS_WITH = (...off) => ['todos', 'discussions', 'travel', 'rt'].map(id => ({
+    id, name: id, plugin_type: 'extension', has_tab: true, tab_id: id, active: !off.includes(id),
+}));
+
 const DEFAULT_ORDER = ['timer', 'reports', 'history', 'todos', 'discussions', 'travel', 'rt', 'social', 'settings'];
 
 const tests = [];
@@ -1148,6 +1153,84 @@ test('opening an item does not replace the remembered sub-tab', {
     await showTodos(page);
     await page.evaluate(() => setRoute('todos', 'item', 'abc'));
     assert.deepEqual(await rememberedSubTab(page, 'todos'), ['list', 'pro']);
+});
+
+// #300: a reload paints every plugin tab from the on-device cache before any
+// network call answers. Here /api/* never answers and /api/plugins is held.
+const CACHED = {
+    holdPlugins: true,
+    stallApi: true,
+    todos: [{ id: 't1', title: 'Cached to-do', status: 'pending', list_id: 'general' }],
+    discussions: [{ id: 'd1', topic: 'Cached discussion', person: 'Ana', status: 'open' }],
+    trips: [{ id: 'trip1', name: 'Cached trip', start_date: '2099-01-10', end_date: '2099-01-12' }],
+    tickets: [{ id: '7', subject: 'Cached ticket', queue: 'General', status: 'open' }],
+};
+const waitFor = async (cond, message) => {
+    for (let i = 0; i < 100 && !cond(); i++) await new Promise(r => setTimeout(r, 50));
+    assert.ok(cond(), message);
+};
+const viewShows = (page, view, text) => page.waitForFunction((v, t) =>
+    document.getElementById(`${v}-view`).textContent.includes(t), {}, view, text);
+
+test('with the network stalled, a reload paints every plugin tab from the cache', {
+    ...CACHED, path: '/#travel',
+}, async ({ page, stalled }) => {
+    assert.equal(await activeView(page), 'travel-view');
+    await viewShows(page, 'travel', 'Cached trip');
+    await viewShows(page, 'todos', 'Cached to-do');
+    await viewShows(page, 'discussions', 'Cached discussion');
+    await viewShows(page, 'rt', 'Cached ticket');
+    await waitFor(() => stalled.includes('/api/auth/status'), 'auth was asked and has not answered');
+    assert.equal(await page.evaluate(() => authStatus.logged_in), false, 'still waiting on auth');
+});
+
+test("last session's plugin list sets the tabs at once; a plugin turned off server-side goes when /api/plugins answers", {
+    ...CACHED,
+    stallApi: false,
+    path: '/#rt',
+    // Last session: Discussions off. Now the server has turned RT off too.
+    cache: { ui_state: { plugin_list: PLUGINS_WITH('discussions') } },
+    plugins: { plugins: PLUGINS_WITH('rt') },
+}, async ({ page }) => {
+    await viewShows(page, 'rt', 'Cached ticket');
+    assert.equal(await page.$eval('#tab-discussions', t => t.style.display), 'none', 'hidden before the network');
+    assert.equal(await page.$eval('#tab-rt', t => t.style.display), '');
+    assert.equal(await activeView(page), 'rt-view');
+
+    await page.evaluate(() => window.__releasePlugins());
+    await page.waitForFunction(() => document.getElementById('tab-rt').style.display === 'none');
+    assert.equal(await activeView(page), 'timer-view', 'the cached tab gave way');
+    assert.equal(await page.$eval('#tab-discussions', t => t.style.display), '');
+    assert.deepEqual(await page.evaluate(() => window.__cache.ui_state.plugin_list), PLUGINS_WITH('rt'),
+        'the answer is kept for the next reload');
+});
+
+test('loadTodos refreshes the type dropdowns; the cache paint leaves that to the sync', {}, async ({ page }) => {
+    // The refresh asks /api/plugins, so the paint must not wait on it.
+    const refreshes = await page.evaluate(async () => {
+        const real = populateTypeDropdowns;
+        let n = 0;
+        populateTypeDropdowns = async () => { n++; };
+        try {
+            await loadTodos();
+            const afterLoad = n;
+            await PLUGIN_TABS.todos.paint();
+            return [afterLoad, n];
+        } finally {
+            populateTypeDropdowns = real;
+        }
+    });
+    assert.deepEqual(refreshes, [1, 1]);
+});
+
+test('a sync landing under an open add dialog keeps the list it chose', TWO_LISTS, async ({ page }) => {
+    const chosen = await page.evaluate(async () => {
+        await openTodoForCreate();
+        document.getElementById('todo-edit-list').value = 'pro';
+        await loadTodos();
+        return document.getElementById('todo-edit-list').value;
+    });
+    assert.equal(chosen, 'pro');
 });
 
 test('a phone card colours its step chip by start and end, like the table', {}, async ({ page }) => {
