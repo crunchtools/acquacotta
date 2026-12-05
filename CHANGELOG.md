@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.41.1] - 2026-12-05
+
 ### Fixed
 
 - A to-do or discussion refresh, and the start-up load, no longer delete everything on
