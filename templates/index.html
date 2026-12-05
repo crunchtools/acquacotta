@@ -5498,6 +5498,18 @@
             // Initialize Storage - this loads credentials from IndexedDB and plugin info
             try {
                 await Storage.init({ google_configured: googleConfigured });
+                // Signing in as another account clears the last one's data; ask
+                // first when some of it never reached the cloud.
+                const change = Storage.getAccountSwitch();
+                if (change) {
+                    if (confirm(`${change.from}'s changes to ${change.unsynced.join(', ')} haven't been saved to the cloud.\n\nSigning in as ${change.to} deletes them from this device. Continue?\n\nCancel stays signed in as ${change.from}, so they can sync.`)) {
+                        await Storage.confirmAccountSwitch();
+                    } else {
+                        Storage.cancelAccountSwitch();
+                    }
+                    window.location.reload();
+                    return;
+                }
             } catch (e) {
                 console.error('Storage init failed:', e);
             }

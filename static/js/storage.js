@@ -134,6 +134,7 @@
     // then keeps it off the edit.
     const FIRST_LOAD_WAIT_MS = 15000;
     const firstLoads = {};
+    const heldEdits = {};  // Edits waiting on each first load; sign-out counts them
 
     // Storage state
     let db = null;
@@ -361,6 +362,46 @@
         if (generation !== cacheGeneration) throw new Error('signed out during the load');
     }
 
+    // The plugins' storage location fields as SETTINGS holds them.
+    async function loadLocationFields() {
+        const fields = {};
+        for (const field of LOCATION_FIELDS) {
+            const setting = await getFromStore(STORES.SETTINGS, field);
+            if (setting && setting.value) fields[field] = setting.value;
+        }
+        return fields;
+    }
+
+    // What the durable sync queue still holds: 'pomodoros', 'settings'.
+    async function queuedKinds() {
+        const queue = await getAllFromStore(STORES.SYNC_QUEUE);
+        return [...new Set(queue.map(item => item.store))];
+    }
+
+    // Push the sync queue with an account's stored credentials, before another
+    // account's sign-in clears it. Its credentials may have lapsed: whatever
+    // doesn't go stays queued, for the caller to report. Only consumePendingAuth
+    // calls this, first thing in init, so nothing else runs to see the borrowed
+    // credentials.
+    async function flushQueueAs(creds) {
+        if (!creds || !creds.token || !isOnline) return;
+        const saved = { storedCredentials, cachedLocationFields, authStatus };
+        storedCredentials = creds;
+        cachedLocationFields = await loadLocationFields();
+        authStatus = { logged_in: true };
+        try {
+            await processSyncQueue();
+        } catch (e) {
+            console.warn('Could not push the last account\'s queued changes:', e);
+        } finally {
+            ({ storedCredentials, cachedLocationFields, authStatus } = saved);
+        }
+    }
+
+    // A sign-in that would clear another account's unsynced changes, held
+    // until the page asks (see Storage.getAccountSwitch).
+    let accountSwitch = null;
+
     // Empty every user store. Returns the stores that could not be cleared.
     async function clearUserStores() {
         const failed = [];
@@ -402,7 +443,7 @@
      * sessionStorage; storage.js — the single owner of the IndexedDB schema —
      * writes them here using its own openDatabase(). One source of truth.
      */
-    async function consumePendingAuth() {
+    async function consumePendingAuth({ confirmed = false } = {}) {
         let pending;
         try {
             const raw = sessionStorage.getItem(PENDING_AUTH_KEY);
@@ -421,10 +462,24 @@
                 const email = pending.credentials.user_email;
                 const owner = await getFromStore(STORES.AUTH, OWNER_KEY);
                 const previous = (owner && owner.email) || existing.user_email;
-                if (email && previous && previous !== email) {
+                const sameEmail = (a, b) => a.toLowerCase() === b.toLowerCase();
+                if (email && previous && !sameEmail(previous, email)) {
                     // Another account's data is on this device: none of it, its
                     // pCloud link included, may be shown to or pushed as this one.
-                    // Stop if it won't clear, rather than load over it.
+                    // Its queued changes go first if they can; any that can't wait
+                    // for the page to ask (confirmAccountSwitch) before the clear.
+                    if (!confirmed) {
+                        const theirs = existing.user_email && sameEmail(existing.user_email, previous) ? existing : null;
+                        await flushQueueAs(theirs);
+                        const unsynced = await queuedKinds();
+                        if (unsynced.length) {
+                            accountSwitch = { from: previous, to: email, unsynced };
+                            return;
+                        }
+                    }
+                    // Stop if it won't clear, rather than load over it. Any load
+                    // started for the last account must not write after the clear.
+                    cacheGeneration++;
                     const failed = await clearUserStores();
                     if (failed.length) throw new Error(`could not clear ${failed.join(', ')}`);
                     existing = {};
@@ -883,18 +938,17 @@
 
             // Persist any login the OAuth callback just handed off (single schema owner)
             await consumePendingAuth();
+            if (accountSwitch) {
+                // Nobody is signed in until the page asks and the user answers
+                authStatus = { logged_in: false, google_configured: status ? status.google_configured : true };
+                return;
+            }
 
             // Load credentials from AUTH store (ephemeral - OAuth tokens only)
             const creds = await loadCredentials();
 
             // Load all storage location fields from SETTINGS store (persistent)
-            cachedLocationFields = {};
-            for (const field of LOCATION_FIELDS) {
-                const setting = await getFromStore(STORES.SETTINGS, field);
-                if (setting && setting.value) {
-                    cachedLocationFields[field] = setting.value;
-                }
-            }
+            cachedLocationFields = await loadLocationFields();
             // Legacy alias for backwards compat
             cachedSpreadsheetId = cachedLocationFields.spreadsheet_id || null;
 
@@ -1222,12 +1276,43 @@
          */
         unsyncedChanges: async function() {
             await updatePendingCount();
-            const kinds = [];
-            if (pendingSyncCount > 0) kinds.push('pomodoros');
-            if (this._todoSyncPending) kinds.push('todos');
-            if (this._discussionSyncPending) kinds.push('discussions');
-            if (this._travelSyncPending) kinds.push('trips');
+            const kinds = await queuedKinds();
+            // An edit held for its tab's first load hasn't even been written yet
+            const names = { todo: 'todos', discussion: 'discussions', travel: 'trips' };
+            for (const [kind, name] of Object.entries(names)) {
+                if (this[`_${kind}SyncPending`] || heldEdits[kind] > 0) kinds.push(name);
+            }
             return kinds;
+        },
+
+        /**
+         * A sign-in waiting to clear another account's unsynced changes, as
+         * { from, to, unsynced }, or null. The page asks, then calls
+         * confirmAccountSwitch or cancelAccountSwitch and reloads.
+         * @returns {object|null}
+         */
+        getAccountSwitch: function() {
+            return accountSwitch;
+        },
+
+        /**
+         * The user agreed to lose the last account's unsynced changes: clear its
+         * data and store the waiting sign-in. Reload afterwards to start as it.
+         * @returns {Promise}
+         */
+        confirmAccountSwitch: async function() {
+            accountSwitch = null;
+            await consumePendingAuth({ confirmed: true });
+        },
+
+        /**
+         * The user kept the last account: drop the waiting sign-in, leaving that
+         * account's credentials and data as they were, so its changes sync once
+         * the page reloads signed in as it.
+         */
+        cancelAccountSwitch: function() {
+            accountSwitch = null;
+            try { sessionStorage.removeItem(PENDING_AUTH_KEY); } catch (e) { console.warn('Could not drop the pending sign-in:', e); }
         },
 
         /**
@@ -1257,6 +1342,8 @@
 
             // First, so a load still in flight can't write after the clear
             cacheGeneration++;
+            // Release the held edits: they find the account gone and don't write
+            Object.values(firstLoads).forEach(first => first.settle());
             try {
                 await clearCredentials();
             } catch (e) {
@@ -1618,6 +1705,7 @@
                 return { uploaded: 0, downloaded: 0 };
             }
             let uploaded = 0, downloaded = 0;
+            const generation = cacheGeneration;
 
             // 1. Fetch pomodoros from Sheets
             const pomosRes = await authenticatedFetch('/api/sheets/pomodoros');
@@ -1641,6 +1729,7 @@
                 // Push to Sheets
                 for (const pomo of localPomodoros) {
                     if (!sheetsIds.has(pomo.id)) {
+                        sameAccount(generation);
                         await addToSyncQueue('create', 'pomodoros', pomo.id, pomo);
                         uploaded++;
                     } else if (!pomo.synced) {
@@ -1648,6 +1737,7 @@
                         toStore.push(pomo);
                     }
                 }
+                sameAccount(generation);
                 await bulkPut({ [STORES.POMODOROS]: toStore });
             }
 
@@ -1738,6 +1828,7 @@
          * @returns {Promise<object>}
          */
         migrateFromLocalStorage: async function() {
+            const generation = cacheGeneration;
             try {
                 // Check for old localStorage data
                 const oldPomodoros = localStorage.getItem('acquacotta_pomodoros');
@@ -1757,6 +1848,7 @@
                         const existing = await getFromStore(STORES.POMODOROS, pomo.id);
                         if (!existing) {
                             pomo.synced = false;
+                            sameAccount(generation);
                             await putInStore(STORES.POMODOROS, pomo);
                             migrated++;
                         }
@@ -1769,6 +1861,7 @@
                 if (oldSettings) {
                     const settings = JSON.parse(oldSettings);
                     for (const [key, value] of Object.entries(settings)) {
+                        sameAccount(generation);
                         await putInStore(STORES.SETTINGS, { key, value, synced: false });
                     }
                     localStorage.removeItem('acquacotta_settings');
@@ -1791,6 +1884,7 @@
                 return { migrated: 0, skipped: 0, error: 'Not logged in' };
             }
 
+            const generation = cacheGeneration;
             const pomodoros = await getAllFromStore(STORES.POMODOROS);
             if (pomodoros.length === 0) {
                 return { migrated: 0, skipped: 0 };
@@ -1807,6 +1901,7 @@
                     const batchResponse = await res.json();
                     // Mark all as synced — one commit.
                     for (const pomo of pomodoros) pomo.synced = true;
+                    sameAccount(generation);
                     await bulkPut({ [STORES.POMODOROS]: pomodoros });
                     return { migrated: batchResponse.count || 0, skipped: pomodoros.length - (batchResponse.count || 0) };
                 } else {
@@ -1828,6 +1923,7 @@
                 return { migrated: false, error: 'Not logged in' };
             }
 
+            const generation = cacheGeneration;
             const settingsRecords = await getAllFromStore(STORES.SETTINGS);
             if (settingsRecords.length === 0) {
                 return { migrated: false };
@@ -1852,6 +1948,7 @@
                 if (res.ok) {
                     // Mark all settings as synced — one commit.
                     for (const record of settingsRecords) record.synced = true;
+                    sameAccount(generation);
                     await bulkPut({ [STORES.SETTINGS]: settingsRecords });
                     return { migrated: true };
                 } else {
@@ -1984,9 +2081,17 @@
         _beforeWrite: async function(kind) {
             const first = firstLoads[kind];
             if (first) {
+                const generation = cacheGeneration;
+                heldEdits[kind] = (heldEdits[kind] || 0) + 1;
                 let timer;
-                await Promise.race([first.done, new Promise(resolve => { timer = setTimeout(resolve, FIRST_LOAD_WAIT_MS); })]);
-                clearTimeout(timer);
+                try {
+                    await Promise.race([first.done, new Promise(resolve => { timer = setTimeout(resolve, FIRST_LOAD_WAIT_MS); })]);
+                } finally {
+                    clearTimeout(timer);
+                    heldEdits[kind]--;
+                }
+                // Signed out while held: the edit went with the account
+                sameAccount(generation);
             }
             if (authStatus && authStatus.logged_in) this[`_${kind}SyncPending`] = true;
         },
