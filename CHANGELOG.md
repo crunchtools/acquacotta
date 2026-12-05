@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.40.0] - 2026-12-05
+
 ### Fixed
 
 - On a reload every plugin tab (Travel, To-do, Discussions, Tickets) shows what the device
