@@ -271,6 +271,10 @@
         return dbTransaction(storeName, 'readonly', (store) => store.getAll());
     }
 
+    function countInStore(storeName) {
+        return dbTransaction(storeName, 'readonly', (store) => store.count());
+    }
+
     /**
      * Get records from a store index within a key range
      */
@@ -2273,7 +2277,7 @@
             const base = await getFromStore(STORES.SYNC_STATUS, `base_${kind}`);
             let held = base && !isEmptyDoc(kind, base.value);
             for (const store of Object.values(DOCUMENTS[kind].stores)) {
-                held = held || (await getAllFromStore(store)).length > 0;
+                held = held || (await countInStore(store)) > 0;
             }
             if (held) console.warn(`The cloud ${kind} document came back empty; keeping this device's copy`);
             return held;
