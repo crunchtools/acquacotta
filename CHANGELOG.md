@@ -18,6 +18,13 @@ All notable changes to this project are documented here. The format follows
   load nor pushed over newer cloud data. A new device no longer creates a "General" list
   until the cloud copy shows there is none, and a sync landing under an open to-do dialog
   keeps the list chosen in it.
+- Travel: the trip change history no longer grows without limit, and a save no longer
+  sends the whole history back (#294). Past 1,000 changes the oldest are folded into a
+  checkpoint the hash chain continues from, so a hand edit still shows; older files are
+  compacted on their next save. A sync returns only the changes the browser has not
+  seen, and a trip's history loads older changes on demand. A browser whose last known
+  change was folded away never drops or reverts a change it did not see, and a page
+  loaded before this release still gets the whole kept history it expects.
 
 ## [2.39.2] - 2026-12-05
 

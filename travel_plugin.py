@@ -18,6 +18,14 @@ created, changed or deleted trip. A sync payload's own ``history`` is
 ignored, so no client can drop or rewrite an entry. Each entry carries the hash of
 the one before it, so an edit made to the Drive file by hand shows up as a broken
 chain (``verify_history``).
+
+History is bounded. Past ``_HISTORY_MAX`` entries the oldest are folded into the
+document's ``checkpoint`` (``_fold_history``), which keeps the hash of the last folded
+entry; the first kept entry names that hash as its ``prev``, so the chain still
+verifies from the checkpoint on. A file written before checkpoints existed has none
+and is compacted on its first write. A sync answers with the entries after the
+browser's last known one (``history_since``), never the whole log; older ones come
+a page at a time (``history_page``).
 """
 
 import contextlib
@@ -135,7 +143,10 @@ _MAX_STR = 2000
 _MAX_TRIPS = 2000
 _MAX_ITEMS = 500
 _CURRENCY_RE = re.compile(r"\A[A-Z]{3}\Z")
-_HISTORY_LIMIT = 50
+HISTORY_LIMIT = 50  # entries a history read returns unless asked for more
+_HISTORY_MAX = 1000  # past this many entries, the oldest are folded into the checkpoint
+_HISTORY_KEEP = 750  # and this many are kept, so a compaction is not paid on every write
+_HISTORY_PAGE = 200  # entries a browser gets when its last known one is not held
 _ROW_PATH = 2  # ["items", <id>]: a whole row added or removed
 _ICS_LINE_OCTETS = 75  # RFC 5545 §3.1
 _UTF8_CONTINUATION = 0x80  # 10xxxxxx
@@ -146,7 +157,7 @@ logger = logging.getLogger(__name__)
 
 def _empty_doc():
     """A fresh document. Never share one: callers mutate the lists in place."""
-    return {"trips": [], "history": []}
+    return {"trips": [], "history": [], "checkpoint": None}
 
 
 def _now_iso():
@@ -456,9 +467,17 @@ def _entry_hash(entry):
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def verify_history(history):
-    """Index of the first entry whose hash or link is wrong, or None if the chain holds."""
-    prev = ""
+def verify_history(history, checkpoint=None):
+    """Index of the first entry whose hash or link is wrong, or None if the chain holds.
+
+    The chain starts from ``checkpoint["hash"]`` when entries were folded into one
+    (``_fold_history``), else from "". A checkpoint that folded a broken chain reads as
+    broken at 0, so compaction never launders an edit made by hand, and so does one
+    without a string ``hash`` (an edited file), rather than raising.
+    """
+    if checkpoint and (checkpoint.get("broken") or not isinstance(checkpoint.get("hash"), str)):
+        return 0
+    prev = checkpoint["hash"] if checkpoint else ""
     for index, entry in enumerate(history):
         if not isinstance(entry, dict) or entry.get("prev") != prev or entry.get("hash") != _entry_hash(entry):
             return index
@@ -574,6 +593,60 @@ def _append_history(history, diffs, source, reverts=None, writer=None):
     return added
 
 
+def _fold_history(history, checkpoint):
+    """Fold the oldest entries into the checkpoint once there are more than
+    ``_HISTORY_MAX``; return ``(kept, checkpoint)``.
+
+    The checkpoint keeps the folded count, the last folded entry's id and hash, and
+    ``broken`` when the folded part did not verify. The first kept entry already
+    names that hash as its ``prev``, so ``verify_history(kept, checkpoint)`` checks
+    the rest of the chain exactly as before.
+    """
+    if len(history) <= _HISTORY_MAX:
+        return history, checkpoint
+    cut = len(history) - _HISTORY_KEEP
+    folded, kept = history[:cut], history[cut:]
+    broken = verify_history(folded, checkpoint) is not None
+    last = folded[-1] if isinstance(folded[-1], dict) else {}
+    earlier = (checkpoint or {}).get("folded")
+    return kept, {
+        "folded": (earlier if isinstance(earlier, int) else 0) + len(folded),
+        "id": last.get("id"),
+        "hash": last.get("hash", ""),
+        "at": _now_iso(),
+        "broken": broken,
+    }
+
+
+def _ids(history):
+    return [e.get("id") if isinstance(e, dict) else None for e in history]
+
+
+def history_since(history, base, limit=None):
+    """What a browser holding entries up to ``base`` is missing, oldest first.
+
+    Returns ``(entries, reset)``: the entries after ``base`` with ``reset`` False, or,
+    when ``base`` is None or no longer held (folded, or never this file's), the newest
+    ``limit`` (``_HISTORY_PAGE``) entries with ``reset`` True, for the browser to
+    replace what it holds.
+    """
+    limit = limit or _HISTORY_PAGE
+    ids = _ids(history)
+    if isinstance(base, str) and base in ids:
+        return history[ids.index(base) + 1 :], False
+    return history[-limit:], True
+
+
+def history_page(history, before, trip_id=None, limit=HISTORY_LIMIT, q=None):
+    """Up to ``limit`` entries older than the entry ``before``, newest first, filtered
+    like ``history_for``; returns ``(entries, more)``. An unknown ``before`` has none."""
+    ids = _ids(history)
+    if before not in ids:
+        return [], False
+    page = history_for(history[: ids.index(before)], trip_id, limit + 1, q)
+    return page[:limit], len(page) > limit
+
+
 # Storage
 
 
@@ -585,14 +658,20 @@ def _load(drive_service, folder_id):
     if stored is None:
         return _empty_doc()
     history = stored.get("history")
-    return {"trips": stored.get("trips") or [], "history": history if isinstance(history, list) else []}
+    checkpoint = stored.get("checkpoint")
+    return {
+        "trips": stored.get("trips") or [],
+        "history": history if isinstance(history, list) else [],
+        "checkpoint": checkpoint if isinstance(checkpoint, dict) else None,
+    }
 
 
 def read_travel(drive_service, folder_id):
-    """The user's document, ``{"trips": [...], "history": [...]}``, with any trip that
-    fails validation dropped. A missing or unparseable file reads as empty."""
+    """The user's document, ``{"trips": [...], "history": [...], "checkpoint"}``, with
+    any trip that fails validation dropped. A missing or unparseable file reads as
+    empty; ``checkpoint`` is None until history was first compacted."""
     doc = _load(drive_service, folder_id)
-    return {"trips": _safe_trips(doc["trips"]), "history": doc["history"]}
+    return {"trips": _safe_trips(doc["trips"]), "history": doc["history"], "checkpoint": doc["checkpoint"]}
 
 
 # One writer at a time per user: the web app's workers and the MCP server share
@@ -627,22 +706,26 @@ def _writer_lock(folder_id):
 def _write(drive_service, folder_id, build, source, reverts=None, writer=None):
     """Read, change and write the document under the user's lock.
 
-    ``build(trips, history)`` gets the stored trips (a copy it may change) and
-    history and returns ``(new_trips, result)``. The diff is recorded in the history
-    and the document uploaded; nothing is written when nothing changed. Returns
-    ``(trips, history, result)`` as they stand after the write.
+    ``build(trips, history, checkpoint)`` gets the stored trips (a copy it may
+    change), history and checkpoint and returns ``(new_trips, result)``. The diff is
+    recorded in the history, the history compacted (``_fold_history``) and the
+    document uploaded; nothing is written when nothing changed. Returns
+    ``(trips, history, result, added)`` as they stand after the write, with
+    ``history`` the entries kept and ``added`` the entries this write made.
     """
     with _writer_lock(folder_id):
         doc = _load(drive_service, folder_id)
         current = _safe_trips(doc["trips"])
-        trips, result = build(copy.deepcopy(current), doc["history"])
+        trips, result = build(copy.deepcopy(current), doc["history"], doc["checkpoint"])
         diffs = diff_trips(current, trips)
+        added = []
         if diffs:
-            _append_history(doc["history"], diffs, source, reverts, writer)
+            added = _append_history(doc["history"], diffs, source, reverts, writer)
+            doc["history"], doc["checkpoint"] = _fold_history(doc["history"], doc["checkpoint"])
             doc["trips"] = trips
             content = json.dumps(doc, indent=2, ensure_ascii=False)
             plugin_common.config_transport(drive_service, folder_id, PLUGIN_ID).upload_file(TRAVEL_FILE, content)
-        return trips, doc["history"], result
+        return trips, doc["history"], result, added
 
 
 def save_trips(drive_service, folder_id, trips, source, reverts=None):
@@ -650,14 +733,19 @@ def save_trips(drive_service, folder_id, trips, source, reverts=None):
 
     A plain replace, for a client that sends no history cursor (a page loaded
     before rebasing existed). ``source`` ("web" or "mcp") is recorded on each
-    entry, and ``reverts`` when the write is an undo. Returns the full history.
+    entry, and ``reverts`` when the write is an undo. Returns the history kept.
     """
-    return _write(drive_service, folder_id, lambda _stored, _history: (trips, None), source, reverts)[1]
+    return _write(drive_service, folder_id, lambda _stored, _history, _checkpoint: (trips, None), source, reverts)[1]
 
 
 def sync_from_web(
-    drive_service: Any, folder_id: str, trips: list[dict], base: str | None, writer: str | None
-) -> dict[str, list[dict]]:
+    drive_service: Any,
+    folder_id: str,
+    trips: list[dict],
+    base: str | None,
+    writer: str | None,
+    incremental: bool = True,
+) -> dict[str, Any]:
     """A browser's whole trips list, laid over the stored trips (``rebase_trips``).
 
     Args:
@@ -668,10 +756,15 @@ def sync_from_web(
             before its first pull. Anything but a string counts as None.
         writer: the browser tab's id (at most 64 characters), recorded on the
             entries this write makes; anything else counts as None.
+        incremental: False for a page loaded before incremental reads, which
+            replaces its whole history with the answer: it gets every kept entry.
 
     Returns:
-        ``{"trips": [trip, ...], "history": [entry, ...]}`` as stored after the
-        write, so the browser takes in what it had not seen. A history entry is
+        ``{"trips": [trip, ...], "history": [entry, ...], "reset": bool}``: the
+        trips as stored after the write and the history entries after ``base``
+        (``history_since``), so the browser takes in what it had not seen without
+        the whole log. ``reset`` means ``base`` was not held and ``history`` is the
+        newest page instead, to replace what the browser holds. A history entry is
         ``{"id", "at", "source", "action", "trip_id", "trip_name", "changes",
         "snapshot", "reverts", "prev", "hash"}`` plus ``"writer"`` on a web write.
 
@@ -680,14 +773,17 @@ def sync_from_web(
     """
     base = base if isinstance(base, str) else None
     writer = writer if isinstance(writer, str) and len(writer) <= _MAX_WRITER else None
-    merged, history, _ = _write(
+    merged, history, _, _ = _write(
         drive_service,
         folder_id,
-        lambda stored, log: (rebase_trips(stored, log, trips, base, writer), None),
+        lambda stored, log, checkpoint: (rebase_trips(stored, log, trips, base, writer, checkpoint), None),
         "web",
         writer=writer,
     )
-    return {"trips": merged, "history": history}
+    if not incremental:
+        return {"trips": merged, "history": history}
+    entries, reset = history_since(history, base)
+    return {"trips": merged, "history": entries, "reset": reset}
 
 
 def _mutate(drive_service, folder_id, change):
@@ -697,7 +793,7 @@ def _mutate(drive_service, folder_id, change):
     "not found" and writes nothing.
     """
 
-    def build(trips, _history):
+    def build(trips, _history, _checkpoint):
         untouched = copy.deepcopy(trips)
         result = change(trips)
         return (trips if result is not None else untouched), result
@@ -708,13 +804,18 @@ def _mutate(drive_service, folder_id, change):
 # Rebasing a browser's list: what it has not seen stays
 
 
-def _unseen_paths(history, base, writer):
+def _unseen_paths(history, base, writer, checkpoint=None, stored=()):
     """Per trip id, the paths changed after ``base`` by anyone but ``writer``.
 
     A created or deleted trip is ``("*",)``: the whole trip. With no ``base`` (or
-    one the history no longer holds) every entry is unseen.
+    one the history no longer holds) every entry is unseen. Once entries were folded
+    (``checkpoint``), a ``base`` that is neither held nor the last folded entry may
+    predate changes the history no longer shows, so every ``stored`` trip is unseen
+    whole: the browser's edits to them wait for a pull rather than undo those.
     """
     ids = [e.get("id") for e in history if isinstance(e, dict)]
+    if checkpoint and base not in ids and (base is None or base != checkpoint.get("id")):
+        return {trip["id"]: {("*",)} for trip in stored}
     start = ids.index(base) + 1 if base in ids else 0
     touched = {}
     for entry in history[start:]:
@@ -782,7 +883,12 @@ def _lay_over(stored, sent, touched):
 
 
 def rebase_trips(
-    stored: list[dict], history: list[dict], sent: list[dict], base: str | None = None, writer: str | None = None
+    stored: list[dict],
+    history: list[dict],
+    sent: list[dict],
+    base: str | None = None,
+    writer: str | None = None,
+    checkpoint: dict | None = None,
 ) -> list[dict]:
     """The browser's trips ``sent`` laid over the ``stored`` ones.
 
@@ -797,6 +903,8 @@ def rebase_trips(
         base: the id of the newest entry the browser holds; None means it has
             seen none of them.
         writer: the browser tab's id; entries it wrote never count as unseen.
+        checkpoint: the document's checkpoint when entries were folded; a
+            ``base`` folded away counts every stored trip as unseen.
 
     Returns:
         The trips to store: a new list of trip dicts.
@@ -808,7 +916,7 @@ def rebase_trips(
     takes the browser's other edits, a trip created since is kept, and one deleted
     since stays deleted. Trips nobody else touched are the browser's as sent.
     """
-    unseen = _unseen_paths(history, base, writer)
+    unseen = _unseen_paths(history, base, writer, checkpoint, stored)
     by_id = {t["id"]: t for t in stored}
     merged, sent_ids = [], set()
     for trip in sent:
@@ -942,7 +1050,7 @@ def _entry_text(entry):
     return json.dumps(searchable, ensure_ascii=False).lower()
 
 
-def history_for(history, trip_id=None, limit=_HISTORY_LIMIT, q=None):
+def history_for(history, trip_id=None, limit=HISTORY_LIMIT, q=None):
     """Newest-first entries, optionally for one trip and matching the text ``q``."""
     entries = [e for e in history if isinstance(e, dict) and (trip_id is None or e.get("trip_id") == trip_id)]
     if q:
@@ -1059,14 +1167,14 @@ def undo_change(drive_service, folder_id, entry_id, source="mcp"):
     """Undo one history entry and record the undo. Returns the new entries, or None if
     no entry has that id; raises ValueError when it cannot be undone."""
 
-    def build(trips, history):
+    def build(trips, history, _checkpoint):
         entry = next((e for e in history if isinstance(e, dict) and e.get("id") == entry_id), None)
         if entry is None:
             return trips, None
-        return revert_entry(trips, entry), len(history)
+        return revert_entry(trips, entry), True
 
-    _trips, history, before = _write(drive_service, folder_id, build, source, reverts=entry_id)
-    return None if before is None else history[before:]
+    _trips, _history, found, added = _write(drive_service, folder_id, build, source, reverts=entry_id)
+    return added if found else None
 
 
 # Mutations (MCP)
@@ -1501,18 +1609,20 @@ def register_mcp_tools(mcp, require_ctx):
         return {"status": "ok", "deleted": item_id}
 
     @mcp.tool()
-    def travel_history(trip_id: str | None = None, q: str | None = None, limit: int = _HISTORY_LIMIT) -> dict:
+    def travel_history(trip_id: str | None = None, q: str | None = None, limit: int = HISTORY_LIMIT) -> dict:
         """The change history, newest first: who changed what (source web or mcp),
         when, with before and after values; path names the field (["room"]), a row
         (["items", id]) or a row's field (["items", id, "city"]). Created and
         deleted trips carry a full snapshot; an undo names the entry it reverts.
         q searches names, fields and values. chain_intact is false if the stored
-        log was edited by hand. Any entry's id can be passed to undo_travel_change."""
+        log was edited by hand. folded counts the oldest entries compacted away (only
+        the newest are kept). Any entry's id can be passed to undo_travel_change."""
         ctx = require_ctx()
-        history = read_travel(ctx["service"], ctx["folder_id"])["history"]
+        doc = read_travel(ctx["service"], ctx["folder_id"])
         return {
-            "entries": history_for(history, trip_id, max(1, min(limit, 500)), q),
-            "chain_intact": verify_history(history) is None,
+            "entries": history_for(doc["history"], trip_id, max(1, min(limit, 500)), q),
+            "chain_intact": verify_history(doc["history"], doc["checkpoint"]) is None,
+            "folded": (doc["checkpoint"] or {}).get("folded", 0),
         }
 
     @mcp.tool()

@@ -194,6 +194,155 @@ class TestHistory:
         assert changes == [{"path": ["items", item["id"], "city"], "before": "Cleveland", "after": "Akron"}]
 
 
+class TestBoundedHistory:
+    """History stops growing: the oldest entries fold into a checkpoint the chain
+    continues from, and a sync carries only what the browser has not seen."""
+
+    @pytest.fixture
+    def small(self, monkeypatch):
+        monkeypatch.setattr(tp, "_HISTORY_MAX", 10)
+        monkeypatch.setattr(tp, "_HISTORY_KEEP", 6)
+
+    def _edits(self, n, trip=None):
+        trip = trip or tp.clean_trip(_trip())
+        for k in range(n):
+            tp.save_trips(None, "f", [{**trip, "room": str(k)}], "web")
+        return trip
+
+    def test_compaction_bounds_history_and_the_chain_still_verifies(self, store, small):
+        self._edits(25)
+        doc = store["doc"]
+        assert len(doc["history"]) <= tp._HISTORY_MAX
+        checkpoint = doc["checkpoint"]
+        assert checkpoint["folded"] + len(doc["history"]) == 25
+        assert doc["history"][0]["prev"] == checkpoint["hash"]
+        assert tp.verify_history(doc["history"], checkpoint) is None
+        assert tp.verify_history(doc["history"]) == 0  # without the checkpoint the link is dangling
+
+    def test_tampering_after_compaction_still_shows(self, store, small):
+        self._edits(25)
+        doc = store["doc"]
+        doc["history"][2]["trip_name"] = "Edited by hand"
+        assert tp.verify_history(doc["history"], doc["checkpoint"]) == 2
+        forged = {**doc["checkpoint"], "hash": "0" * 64}
+        assert tp.verify_history(store["doc"]["history"], forged) == 0
+
+    def test_a_broken_chain_stays_broken_once_folded(self, store, small):
+        self._edits(5)
+        doc = store["doc"]
+        doc["history"][0]["trip_name"] = "Edited by hand"
+        store_file = json.dumps(doc)
+        tp.plugin_common.config_transport(None, "f", tp.PLUGIN_ID).upload_file(tp.TRAVEL_FILE, store_file)
+        trip = tp.clean_trip(doc["trips"][0])
+        self._edits(20, trip)
+        doc = store["doc"]
+        assert doc["checkpoint"]["broken"] is True
+        assert tp.verify_history(doc["history"], doc["checkpoint"]) == 0
+
+    def test_an_old_file_reads_and_migrates_on_first_write(self, store, small):
+        trip = tp.clean_trip(_trip())
+        history = []
+        for k in range(30):
+            tp._append_history(history, [("update", trip, [{"path": ["room"], "before": k, "after": k + 1}])], "web")
+        legacy = json.dumps({"trips": [trip], "history": history})  # no checkpoint key
+        tp.plugin_common.config_transport(None, "f", tp.PLUGIN_ID).upload_file(tp.TRAVEL_FILE, legacy)
+
+        doc = tp.read_travel(None, "f")
+        assert doc["checkpoint"] is None and len(doc["history"]) == 30
+        assert tp.verify_history(doc["history"], doc["checkpoint"]) is None
+
+        tp.save_trips(None, "f", [{**trip, "room": "new"}], "web")
+        migrated = store["doc"]
+        assert len(migrated["history"]) == tp._HISTORY_KEEP
+        assert migrated["checkpoint"]["folded"] == 31 - tp._HISTORY_KEEP
+        assert migrated["checkpoint"]["id"] == history[31 - tp._HISTORY_KEEP - 1]["id"]
+        assert tp.verify_history(migrated["history"], migrated["checkpoint"]) is None
+        assert migrated["history"][-1]["changes"][0]["after"] == "new"
+
+    def test_a_save_answers_only_what_the_browser_has_not_seen(self, store):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        for k in range(5):
+            tp.modify_trip(None, "f", trip["id"], {"room": str(k)})
+        history = tp.read_travel(None, "f")["history"]
+        base = history[-1]["id"]
+        sent = tp.read_travel(None, "f")["trips"]
+        synced = tp.sync_from_web(None, "f", [{**sent[0], "parking": "3B"}], base, "tab")
+        assert synced["reset"] is False
+        assert [e["id"] for e in synced["history"]] != [e["id"] for e in history]
+        assert len(synced["history"]) == 1 and synced["history"][0]["prev"] == history[-1]["hash"]
+
+    def test_an_unknown_base_gets_the_newest_page(self, store, monkeypatch):
+        monkeypatch.setattr(tp, "_HISTORY_PAGE", 3)
+        trip = self._edits(8)
+        synced = tp.sync_from_web(None, "f", [{**trip, "room": "x"}], "folded-long-ago", "tab")
+        held = store["doc"]["history"]
+        assert synced["reset"] is True
+        assert synced["history"] == held[-3:]
+
+    def test_a_folded_base_never_drops_or_reverts_another_writers_change(self, store, small):
+        trip = tp.add_trip(None, "f", {"name": "London", "hotel": ""})
+        phone = tp.read_travel(None, "f")
+        base = phone["history"][-1]["id"]
+        japan = tp.add_trip(None, "f", {"name": "Japan"})
+        tp.modify_trip(None, "f", trip["id"], {"hotel": "Hotel Fictiva"})
+        for k in range(tp._HISTORY_MAX):
+            tp.modify_trip(None, "f", japan["id"], {"notes": str(k)})
+        doc = store["doc"]
+        assert base not in [e["id"] for e in doc["history"]] and doc["checkpoint"]["id"] != base
+
+        synced = tp.sync_from_web(None, "f", phone["trips"], base, "phone")
+        by_name = {t["name"]: t for t in synced["trips"]}
+        assert "Japan" in by_name, "a trip created after the browser's base is not dropped"
+        assert by_name["London"]["hotel"] == "Hotel Fictiva", "an edit after the base is not reverted"
+        assert synced["reset"] is True
+
+    def test_a_base_at_the_checkpoint_saw_everything_folded(self, store, small):
+        trip = self._edits(tp._HISTORY_MAX + 1)
+        doc = store["doc"]
+        base = doc["checkpoint"]["id"]
+        stale = [{**trip, "room": "from the checkpoint", "flight": "ZZ 101"}]
+        tp.sync_from_web(None, "f", stale, base, "tab")
+        stored = store["doc"]["trips"][0]
+        assert stored["room"] == str(tp._HISTORY_MAX), "a kept change after the checkpoint is not undone"
+        assert stored["flight"] == "ZZ 101", "the browser's other edits land: it saw everything folded"
+
+    def test_an_undo_that_folds_still_returns_its_entries(self, store, small):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        for k in range(tp._HISTORY_MAX - 1):
+            tp.modify_trip(None, "f", trip["id"], {"room": str(k)})
+        last = store["doc"]["history"][-1]
+        assert len(store["doc"]["history"]) == tp._HISTORY_MAX
+        entries = tp.undo_change(None, "f", last["id"])
+        assert [e["reverts"] for e in entries] == [last["id"]]
+        assert entries[0]["id"] == store["doc"]["history"][-1]["id"]
+
+    @pytest.mark.parametrize("checkpoint", [{"folded": 3}, {"hash": None}, {"hash": 7, "folded": "x"}])
+    def test_a_malformed_checkpoint_reads_broken_and_never_raises(self, store, small, checkpoint):
+        trip = self._edits(3)
+        doc = store["doc"]
+        doc["checkpoint"] = checkpoint
+        tp.plugin_common.config_transport(None, "f", tp.PLUGIN_ID).upload_file(tp.TRAVEL_FILE, json.dumps(doc))
+        assert tp.verify_history(doc["history"], checkpoint) == 0
+        self._edits(tp._HISTORY_MAX, trip)  # past the cap: the fold must not raise
+        folded = store["doc"]["checkpoint"]
+        assert folded["broken"] is True and isinstance(folded["folded"], int)
+
+    def test_older_pages_walk_back_to_the_start(self, store):
+        trip = tp.clean_trip(_trip())
+        other = tp.clean_trip(_trip(name="Other"))
+        for k in range(7):
+            tp.save_trips(None, "f", [{**trip, "room": str(k)}, {**other, "room": str(k)}], "web")
+        history = tp.read_travel(None, "f")["history"]
+        page, more = tp.history_page(history, history[-1]["id"], trip["id"], limit=3)
+        assert more is True and all(e["trip_id"] == trip["id"] for e in page)
+        seen = list(page)
+        while more:
+            page, more = tp.history_page(history, seen[-1]["id"], trip["id"], limit=3)
+            seen += page
+        assert [e["id"] for e in seen] == [e["id"] for e in reversed(history) if e["trip_id"] == trip["id"]]
+        assert tp.history_page(history, "gone", trip["id"]) == ([], False)
+
+
 class TestQueries:
     def test_upcoming_summary(self):
         today = date(2027, 4, 1)
@@ -339,7 +488,7 @@ def test_unreadable_file_reads_empty_and_bad_trips_are_dropped(store, monkeypatc
     good = tp.clean_trip(_trip())
     state = {"files": {tp.TRAVEL_FILE: json.dumps({"trips": [good, {"id": "x"}], "history": "junk"})}}
     monkeypatch.setattr(tp.plugin_common, "config_transport", lambda *a: FakeTransport(state))
-    assert tp.read_travel(None, "f") == {"trips": [good], "history": []}
+    assert tp.read_travel(None, "f") == {"trips": [good], "history": [], "checkpoint": None}
     state["files"][tp.TRAVEL_FILE] = "{not json"
     assert tp.read_travel(None, "f") == tp._empty_doc()
 
@@ -636,11 +785,46 @@ class TestTravelRoutes:
         got = authenticated_session.get("/api/travel/sync").get_json()
         assert [t["name"] for t in got["trips"]] == [trip["name"]]
 
+    def test_save_response_is_not_the_whole_history(self, authenticated_session, drive):
+        trip = tp.clean_trip(_trip())
+        for k in range(4):
+            authenticated_session.post("/api/travel/sync", json={"trips": [{**trip, "room": str(k)}]})
+        held = drive["doc"]["history"]
+        sent = {"trips": [{**trip, "room": "9"}], "base": held[-1]["id"], "writer": "t", "incremental": True}
+        res = authenticated_session.post("/api/travel/sync", json=sent).get_json()
+        assert res["reset"] is False and len(res["history"]) == 1
+        assert res["history"][0]["prev"] == held[-1]["hash"]
+        got = authenticated_session.get(f"/api/travel/sync?incremental=1&base={res['history'][0]['id']}").get_json()
+        assert got["history"] == [] and got["reset"] is False
+
+    def test_a_page_from_before_incremental_reads_still_gets_every_kept_entry(self, authenticated_session, drive):
+        trip = tp.clean_trip(_trip())
+        for k in range(3):
+            authenticated_session.post("/api/travel/sync", json={"trips": [{**trip, "room": str(k)}]})
+        held = drive["doc"]["history"]
+        old_tab = {"trips": [{**trip, "room": "old tab"}], "base": held[-1]["id"], "writer": "t"}
+        res = authenticated_session.post("/api/travel/sync", json=old_tab).get_json()
+        assert [e["id"] for e in res["history"]] == [e["id"] for e in drive["doc"]["history"]]
+        assert "reset" not in res
+        got = authenticated_session.get(f"/api/travel/sync?base={held[-1]['id']}").get_json()
+        assert len(got["history"]) == len(drive["doc"]["history"])
+
+    def test_older_history_route(self, authenticated_session, drive):
+        trip = tp.clean_trip(_trip())
+        for k in range(4):
+            authenticated_session.post("/api/travel/sync", json={"trips": [{**trip, "room": str(k)}]})
+        held = drive["doc"]["history"]
+        res = authenticated_session.get(f"/api/travel/history?before={held[-1]['id']}&trip_id={trip['id']}&limit=2")
+        body = res.get_json()
+        assert body["more"] is True and [e["id"] for e in body["entries"]] == [held[2]["id"], held[1]["id"]]
+        assert authenticated_session.get("/api/travel/history").status_code == 400
+        assert authenticated_session.get("/api/travel/history?before=x&limit=z").status_code == 400
+
     def test_sync_without_a_folder(self, authenticated_session, monkeypatch):
         import app as app_module
 
         monkeypatch.setattr(app_module, "_plugin_drive_context", lambda: (None, None))
-        assert authenticated_session.get("/api/travel/sync").get_json() == {"trips": [], "history": []}
+        assert authenticated_session.get("/api/travel/sync").get_json() == {"trips": [], "history": [], "reset": True}
         assert authenticated_session.post("/api/travel/sync", json={"trips": []}).status_code == 400
 
     def test_sync_refuses_a_bad_trip(self, authenticated_session, drive):
