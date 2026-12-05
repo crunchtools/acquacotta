@@ -441,7 +441,8 @@ const NOTHING = { todos: [], lists: [], discussions: [], trips: [], history: 0, 
 async function fillAsA(page) {
     await page.evaluate(r => __net.respond(r, 200, { configured: true, tickets: [{ id: '1', status: 'open' }] }), ACTIVE);
     await page.evaluate(r => __net.respond(r, 200, { configured: true, tickets: [] }), CLOSED);
-    await page.evaluate(r => __net.respond(r, 200, { status: 'ok', trips: [], history: [] }), TRAVEL_SYNC);
+    // No trips in the answer: the server's merge is what was pushed
+    await page.evaluate(r => __net.respond(r, 200, { status: 'ok', history: [] }), TRAVEL_SYNC);
     await page.evaluate(() => __net.respond('POST /api/discussions/sync', 200, { status: 'ok' }));
     await page.evaluate(() => __net.respond('POST /api/sheets/pomodoros', 200, { status: 'ok' }));
     await page.evaluate(async () => {
