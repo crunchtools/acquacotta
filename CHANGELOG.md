@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A to-do or discussion refresh, and the start-up load, no longer delete everything on
+  the device when the cloud answers with an empty document while the device holds
+  records. The server answers a missing or unreadable file that way, so it is now taken
+  as unreadable and the device's copy kept, as saving already did. A list emptied on
+  purpose on another device comes back from this device's next save.
 - Signing out now removes the account's to-dos, discussions, trips, tickets, pomodoros and
   settings from the device, not only the RT and Postiz copies. Before, the next person
   could see and edit them, and on signing in their first to-do sync uploaded them to their
