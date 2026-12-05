@@ -9977,7 +9977,7 @@
                 console.error('Could not load older changes:', e);
                 alert('Could not load older changes.');
             }
-            renderTripHistory(tripId);
+            await renderTripHistory(tripId);
         }
 
         async function undoTravelChange(entryId) {

@@ -143,7 +143,7 @@ _MAX_STR = 2000
 _MAX_TRIPS = 2000
 _MAX_ITEMS = 500
 _CURRENCY_RE = re.compile(r"\A[A-Z]{3}\Z")
-_HISTORY_LIMIT = 50
+HISTORY_LIMIT = 50  # entries a history read returns unless asked for more
 _HISTORY_MAX = 1000  # past this many entries, the oldest are folded into the checkpoint
 _HISTORY_KEEP = 750  # and this many are kept, so a compaction is not paid on every write
 _HISTORY_PAGE = 200  # entries a browser gets when its last known one is not held
@@ -635,7 +635,7 @@ def history_since(history, base, limit=None):
     return history[-limit:], True
 
 
-def history_page(history, before, trip_id=None, limit=_HISTORY_LIMIT, q=None):
+def history_page(history, before, trip_id=None, limit=HISTORY_LIMIT, q=None):
     """Up to ``limit`` entries older than the entry ``before``, newest first, filtered
     like ``history_for``; returns ``(entries, more)``. An unknown ``before`` has none."""
     ids = _ids(history)
@@ -1025,7 +1025,7 @@ def _entry_text(entry):
     return json.dumps(searchable, ensure_ascii=False).lower()
 
 
-def history_for(history, trip_id=None, limit=_HISTORY_LIMIT, q=None):
+def history_for(history, trip_id=None, limit=HISTORY_LIMIT, q=None):
     """Newest-first entries, optionally for one trip and matching the text ``q``."""
     entries = [e for e in history if isinstance(e, dict) and (trip_id is None or e.get("trip_id") == trip_id)]
     if q:
@@ -1584,7 +1584,7 @@ def register_mcp_tools(mcp, require_ctx):
         return {"status": "ok", "deleted": item_id}
 
     @mcp.tool()
-    def travel_history(trip_id: str | None = None, q: str | None = None, limit: int = _HISTORY_LIMIT) -> dict:
+    def travel_history(trip_id: str | None = None, q: str | None = None, limit: int = HISTORY_LIMIT) -> dict:
         """The change history, newest first: who changed what (source web or mcp),
         when, with before and after values; path names the field (["room"]), a row
         (["items", id]) or a row's field (["items", id, "city"]). Created and

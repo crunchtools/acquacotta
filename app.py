@@ -1637,7 +1637,7 @@ def api_travel_history():
     if not before:
         return jsonify({"error": "before is required"}), HTTPStatus.BAD_REQUEST
     try:
-        limit = max(1, min(int(request.args.get("limit", travel_plugin._HISTORY_LIMIT)), 200))
+        limit = max(1, min(int(request.args.get("limit", travel_plugin.HISTORY_LIMIT)), 200))
     except ValueError:
         return jsonify({"error": "limit must be a number"}), HTTPStatus.BAD_REQUEST
     try:

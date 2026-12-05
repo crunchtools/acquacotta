@@ -1243,4 +1243,41 @@ test('a phone card colours its step chip by start and end, like the table', {}, 
     assert.deepEqual(steps, ['ev ev-step st sp-start', 'ev ev-step st sp-end']);
 });
 
+test('a trip history loads older pages on demand, and Undo works on a loaded entry', {
+    auth: { logged_in: true },
+}, async ({ page }) => {
+    const shown = await page.evaluate(async () => {
+        const entry = (n, prev) => ({ id: `h${n}`, hash: `x${n}`, prev, trip_id: 't1', trip_name: 'London',
+            action: 'update', source: 'web', at: `2026-12-0${n}T10:00:00Z`, changes: [] });
+        const held = [entry(3, 'x2')];  // the store's tail; h2 and h1 are only on the server
+        const older = { h3: { entries: [entry(2, 'x1')], more: true }, h2: { entries: [entry(1, '')], more: false } };
+        const asked = [];
+        Storage.getTravelHistory = async () => held;
+        Storage.getTrip = async () => ({ id: 't1', name: 'London', items: [] });
+        Storage.getOlderTravelHistory = async (tripId, before, q) => { asked.push([tripId, before, q]); return older[before]; };
+        Storage.undoTravelEntry = async (id, fallback) => { window.__undone = [id, fallback && fallback.id]; return { error: 'stop here' }; };
+        window.alert = () => {};
+        authStatus = { logged_in: true };
+        travelCurrentTripId = 't1';
+        const button = document.getElementById('travel-history-older');
+        const state = () => ({ count: document.querySelectorAll('#travel-history-list .travel-history-entry').length, hidden: button.hidden });
+        const steps = [];
+        await renderTripHistory('t1');
+        steps.push(state());
+        await loadOlderTripHistory();
+        steps.push(state());
+        await loadOlderTripHistory();
+        steps.push(state());
+        await undoTravelChange('h1');
+        return { steps, asked, undone: window.__undone };
+    });
+    assert.deepEqual(shown.steps, [
+        { count: 1, hidden: false },
+        { count: 2, hidden: false },
+        { count: 3, hidden: true },
+    ]);
+    assert.deepEqual(shown.asked, [['t1', 'h3', ''], ['t1', 'h2', '']], 'each page starts before the oldest one held');
+    assert.deepEqual(shown.undone, ['h1', 'h1'], 'an entry only loaded on demand is handed to Undo');
+});
+
 run(tests);
