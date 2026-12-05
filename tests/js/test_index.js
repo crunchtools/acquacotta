@@ -1205,6 +1205,24 @@ test("last session's plugin list sets the tabs at once; a plugin turned off serv
         'the answer is kept for the next reload');
 });
 
+test('loadTodos refreshes the type dropdowns; the cache paint leaves that to the sync', {}, async ({ page }) => {
+    // The refresh asks /api/plugins, so the paint must not wait on it.
+    const refreshes = await page.evaluate(async () => {
+        const real = populateTypeDropdowns;
+        let n = 0;
+        populateTypeDropdowns = async () => { n++; };
+        try {
+            await loadTodos();
+            const afterLoad = n;
+            await PLUGIN_TABS.todos.paint();
+            return [afterLoad, n];
+        } finally {
+            populateTypeDropdowns = real;
+        }
+    });
+    assert.deepEqual(refreshes, [1, 1]);
+});
+
 test('a phone card colours its step chip by start and end, like the table', {}, async ({ page }) => {
     const steps = await page.evaluate(() => {
         const item = (step, type) => ({ id: step, date: '2026-12-06', type, step, status: 'Paid' });
