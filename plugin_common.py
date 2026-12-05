@@ -5,8 +5,12 @@ Each of those plugins keeps a connection config in the user's own Drive under
 key, and fetches URLs the user supplied. The encryption, the Drive folder layout
 and the public-address check live here once, so a fix to any of them reaches
 every plugin.
+
+The conditional-write helpers (document_version, VersionConflict) serve the
+plugins whose web UI pushes a whole document back (Todos, Discussions).
 """
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -74,6 +78,40 @@ def read_json_object(transport, filename):
     except (json.JSONDecodeError, TypeError):
         return None
     return stored if isinstance(stored, dict) else None
+
+
+# Version of a document that isn't stored yet, so a write conditioned on having
+# seen it fails once another writer creates the file.
+MISSING_VERSION = "none"
+
+
+class VersionConflict(Exception):
+    """A conditional write named a version that is no longer the stored one."""
+
+
+def document_version(content):
+    """The version of a stored document: a hash of its text, MISSING_VERSION when absent.
+
+    Drive v3 can't make an update conditional, so the server compares this before
+    it writes. Any change to the file, the MCP tools' and hand edits included,
+    changes it."""
+    if content is None:
+        return MISSING_VERSION
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:32]
+
+
+def check_version(transport, filename, expected):
+    """Raise VersionConflict unless the stored ``filename`` is at version ``expected``.
+
+    ``expected`` is None for an unconditional write (a client from before
+    conditional writes), else the version the writer read.
+    The check and the write that follows aren't atomic, but the window shrinks
+    from a client's whole fetch-merge-push to one server round trip."""
+    if expected is None:
+        return
+    current = document_version(transport.download_file(filename))
+    if current != expected:
+        raise VersionConflict(current)
 
 
 def config_transport(service, root_folder_id, plugin_id):

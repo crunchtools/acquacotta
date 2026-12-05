@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A To-do or Discussions save no longer loses a change another device or an agent made
+  while this one was merging. The server now refuses a save based on a copy that has
+  since changed (HTTP 412), and the app fetches the newer copy, merges again and
+  retries, so both sides' edits are kept. Apps that don't send a version still save as
+  before.
+
 ## [2.41.1] - 2026-12-05
 
 ### Fixed

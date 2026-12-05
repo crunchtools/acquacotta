@@ -1486,6 +1486,29 @@ def proxy_clear_sheets():
         return _error_response(e)
 
 
+# Todos and Discussions answer GET with the stored version in this header; a
+# client that sends it back on POST gets 412 instead of overwriting a newer copy.
+# Not ETag/If-Match: Apache's DEFLATE appends "-gzip" to an ETag and Cloudflare
+# weakens it, so the validator a client sees never matches the stored version.
+VERSION_HEADER = "X-Acquacotta-Version"
+
+
+def _expected_version():
+    """The version a document write was based on, None for a blind write (a
+    client from before conditional writes)."""
+    return request.headers.get(VERSION_HEADER) or None
+
+
+def _versioned(body, version):
+    response = jsonify(body)
+    response.headers[VERSION_HEADER] = version
+    return response
+
+
+def _version_conflict():
+    return jsonify({"error": "Changed elsewhere since it was read; fetch it again"}), HTTPStatus.PRECONDITION_FAILED
+
+
 @app.route("/api/todos/sync", methods=["GET"])
 def api_get_todos():
     """Download todos from Google Drive — stateless."""
@@ -1500,15 +1523,19 @@ def api_get_todos():
         if not folder_id:
             return jsonify({"todos": [], "lists": []})
         drive_service = build("drive", "v3", credentials=credentials)
-        todos_snapshot = todos_plugin.read_todos(drive_service, folder_id)
-        return jsonify(todos_snapshot)
+        todos_snapshot, version = todos_plugin.read_todos_versioned(drive_service, folder_id)
+        return _versioned(todos_snapshot, version)
     except HttpError as e:
         return _error_response(e)
 
 
 @app.route("/api/todos/sync", methods=["POST"])
 def api_save_todos():
-    """Upload todos to Google Drive (full replace) — stateless."""
+    """Upload todos to Google Drive (full replace) — stateless.
+
+    Conditional on X-Acquacotta-Version when sent (see _expected_version): 412 if
+    the stored copy changed.
+    """
     if not is_logged_in():
         return jsonify({"error": "Not logged in"}), HTTPStatus.UNAUTHORIZED
     try:
@@ -1522,8 +1549,13 @@ def api_save_todos():
             return jsonify({"error": "No folder_id configured"}), HTTPStatus.BAD_REQUEST
         drive_service = build("drive", "v3", credentials=credentials)
         todos_payload = {"todos": payload.get("todos", []), "lists": payload.get("lists", [])}
-        todos_plugin.write_todos(drive_service, folder_id, todos_payload)
-        return jsonify({"status": "ok"})
+        try:
+            version = todos_plugin.write_todos(
+                drive_service, folder_id, todos_payload, expected_version=_expected_version()
+            )
+        except plugin_common.VersionConflict:
+            return _version_conflict()
+        return _versioned({"status": "ok"}, version)
     except HttpError as e:
         return _error_response(e)
 
@@ -1536,7 +1568,8 @@ def api_get_discussions():
     server is stateless — see get_credentials_from_request). 401 if either is
     missing.
 
-    Response (200): the full document, ``{"discussions": [<record>, ...]}``. Each
+    Response (200): the full document, ``{"discussions": [<record>, ...]}``, with
+    its stored version in X-Acquacotta-Version (send it back on POST). Each
     record carries id, person, topic, context, talking_points (list), status
     ("open"|"discussed"), priority ("none"|"low"|"medium"|"high"), outcome,
     source, due_date, sort_order, created_at, discussed_at. A user with no
@@ -1553,8 +1586,8 @@ def api_get_discussions():
         if not folder_id:
             return jsonify({"discussions": []})
         drive_service = build("drive", "v3", credentials=credentials)
-        snapshot = discussions_plugin.read_discussions(drive_service, folder_id)
-        return jsonify(snapshot)
+        snapshot, version = discussions_plugin.read_discussions_versioned(drive_service, folder_id)
+        return _versioned(snapshot, version)
     except HttpError as e:
         return _error_response(e)
 
@@ -1573,7 +1606,12 @@ def api_save_discussions():
     id and valid priority/status/talking_points) before anything is written;
     validate_sync_payload rejects a bad shape with 400.
 
-    Response: ``{"status": "ok"}`` on success, 500 on a Drive API error.
+    X-Acquacotta-Version (optional): the version from the GET this write is based on. When the
+    stored document has changed since, answers 412 and writes nothing; the client
+    fetches again, merges and retries. Without it the write is unconditional.
+
+    Response: ``{"status": "ok"}`` with the new version in X-Acquacotta-Version,
+    412 on a version mismatch, 500 on a Drive API error.
     """
     if not is_logged_in():
         return jsonify({"error": "Not logged in"}), HTTPStatus.UNAUTHORIZED
@@ -1591,8 +1629,13 @@ def api_save_discussions():
         except ValueError as ve:
             return jsonify({"error": _client_message(ve)}), HTTPStatus.BAD_REQUEST
         drive_service = build("drive", "v3", credentials=credentials)
-        discussions_plugin.write_discussions(drive_service, folder_id, discussions_payload)
-        return jsonify({"status": "ok"})
+        try:
+            version = discussions_plugin.write_discussions(
+                drive_service, folder_id, discussions_payload, expected_version=_expected_version()
+            )
+        except plugin_common.VersionConflict:
+            return _version_conflict()
+        return _versioned({"status": "ok"}, version)
     except HttpError:
         return jsonify({"error": "Google Drive request failed"}), HTTPStatus.INTERNAL_SERVER_ERROR
 

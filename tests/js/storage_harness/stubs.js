@@ -9,7 +9,11 @@
  *                 with a query ('GET /api/rt/sync?scope=closed') wins over
  *                 the bare path for a request carrying exactly that query.
  *                 The Todos and Discussions routes keep the last pushed document
- *                 in __net.cloud (sessionStorage, so it survives a reload).
+ *                 in __net.cloud (sessionStorage, so it survives a reload), and
+ *                 version it as the server does: GET sends X-Acquacotta-Version,
+ *                 a POST with a stale one gets 412. The ETag is rewritten as
+ *                 production's proxies do, so nothing can lean on it. __net.writeElsewhere(name, fn) is
+ *                 another device's write.
  * window.__timers setTimeout/clearTimeout stub: timers never fire on their own; the
  *                 test fires them, so retry and debounce delays are inspectable.
  *
@@ -26,14 +30,25 @@
 
     localStorage.setItem('acquacotta_social_selection', JSON.stringify(['m1']));
 
-    const json = (status, body) => new Response(JSON.stringify(body), {
-        status, headers: { 'Content-Type': 'application/json' },
+    const json = (status, body, headers = {}) => new Response(JSON.stringify(body), {
+        status, headers: { 'Content-Type': 'application/json', ...headers },
     });
 
     // The server's copy of each document; outlives a reload, like the real one
     const cloud = JSON.parse(sessionStorage.getItem('__cloud') || 'null')
-        || { todos: { todos: [], lists: [] }, discussions: { discussions: [] } };
+        || { todos: { todos: [], lists: [] }, discussions: { discussions: [] }, versions: { todos: 1, discussions: 1 } };
     const keep = () => sessionStorage.setItem('__cloud', JSON.stringify(cloud));
+    const version = name => `v${cloud.versions[name]}`;
+    const versioned = name => ({ 'X-Acquacotta-Version': version(name), ETag: `W/"${version(name)}-gzip"` });
+    const getDocument = name => () => json(200, cloud[name], versioned(name));
+    const postDocument = name => (body, options) => {
+        const expected = (options.headers || {})['X-Acquacotta-Version'];
+        if (expected && expected !== version(name)) return json(412, { error: 'changed elsewhere' });
+        cloud[name] = body;
+        cloud.versions[name]++;
+        keep();
+        return json(200, { status: 'ok' }, versioned(name));
+    };
     const routes = {
         'GET /api/plugins': () => json(200, {
             plugins: [{ id: 'sheets', active: true, plugin_type: 'storage', frontend_fields: ['spreadsheet_id'] }],
@@ -41,10 +56,10 @@
         'GET /api/sheets/pomodoros': () => json(200, []),
         'GET /api/sheets/settings': () => json(200, {}),
         // The document routes keep what was last pushed, as the server does
-        'GET /api/todos/sync': () => json(200, cloud.todos),
-        'POST /api/todos/sync': body => { cloud.todos = body; keep(); return json(200, { status: 'ok' }); },
-        'GET /api/discussions/sync': () => json(200, cloud.discussions),
-        'POST /api/discussions/sync': body => { cloud.discussions = body; keep(); return json(200, { status: 'ok' }); },
+        'GET /api/todos/sync': getDocument('todos'),
+        'POST /api/todos/sync': postDocument('todos'),
+        'GET /api/discussions/sync': getDocument('discussions'),
+        'POST /api/discussions/sync': postDocument('discussions'),
         'GET /api/rt/ticket/7/history': () => json(200, { history: [{ id: 't1', content: 'first' }] }),
     };
     const held = {};
@@ -62,6 +77,12 @@
         heldCount(route) { return (held[route] || []).length; },
         count(route) { return this.calls.filter(c => c.route === route).length; },
         cloud,
+        // Another device's write: a new version of the document
+        writeElsewhere(name, change) {
+            change(cloud[name]);
+            cloud.versions[name]++;
+            keep();
+        },
     };
 
     window.fetch = function(url, options = {}) {
@@ -69,9 +90,9 @@
         const bare = `${(options.method || 'GET').toUpperCase()} ${u.pathname}`;
         const route = u.search && (routes[bare + u.search] || held[bare + u.search]) ? bare + u.search : bare;
         const body = options.body ? JSON.parse(options.body) : null;
-        window.__net.calls.push({ route, body });
-        if (held[route]) return new Promise(resolve => held[route].push(() => resolve(routes[route](body))));
-        return Promise.resolve(routes[route] ? routes[route](body) : json(404, { error: 'not stubbed' }));
+        window.__net.calls.push({ route, body, headers: options.headers || {} });
+        if (held[route]) return new Promise(resolve => held[route].push(() => resolve(routes[route](body, options))));
+        return Promise.resolve(routes[route] ? routes[route](body, options) : json(404, { error: 'not stubbed' }));
     };
 
     let nextId = 1;

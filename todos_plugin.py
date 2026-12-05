@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import deep_links
+from plugin_common import check_version, document_version
 from transports.google_drive_transport import GoogleDriveTransport
 
 PLUGIN_METADATA = {
@@ -30,10 +31,6 @@ TODOS_FILE = "data.json"
 PLUGIN_FOLDER = "plugins/todos"
 
 _EMPTY_DATA: dict[str, list[Any]] = {"todos": [], "lists": []}
-
-
-def _transport(drive_service, folder_id):
-    return GoogleDriveTransport(drive_service, folder_id)
 
 
 def _ensure_plugin_folder(t, folder_id):
@@ -61,13 +58,12 @@ def _find_or_create_folder(service, parent_id, name):
     return folder["id"]
 
 
-def read_todos(drive_service, folder_id):
-    t = _transport(drive_service, folder_id)
-    todos_folder_id = _ensure_plugin_folder(t, folder_id)
-    todos_transport = GoogleDriveTransport(drive_service, todos_folder_id)
-    content = todos_transport.download_file(TODOS_FILE)
-    if content is None:
-        return dict(_EMPTY_DATA)
+def _todos_transport(drive_service, folder_id):
+    t = GoogleDriveTransport(drive_service, folder_id)
+    return GoogleDriveTransport(drive_service, _ensure_plugin_folder(t, folder_id))
+
+
+def _parse_todos(content):
     try:
         todos_data = json.loads(content)
         if not isinstance(todos_data, dict):
@@ -79,12 +75,26 @@ def read_todos(drive_service, folder_id):
         return dict(_EMPTY_DATA)
 
 
-def write_todos(drive_service, folder_id, todos_data):
-    t = _transport(drive_service, folder_id)
-    todos_folder_id = _ensure_plugin_folder(t, folder_id)
-    todos_transport = GoogleDriveTransport(drive_service, todos_folder_id)
+def read_todos_versioned(drive_service, folder_id):
+    """The todos document and its version (plugin_common.document_version)."""
+    content = _todos_transport(drive_service, folder_id).download_file(TODOS_FILE)
+    return _parse_todos(content), document_version(content)
+
+
+def read_todos(drive_service, folder_id):
+    return read_todos_versioned(drive_service, folder_id)[0]
+
+
+def write_todos(drive_service, folder_id, todos_data, expected_version=None):
+    """Replace the todos document and return its new version.
+
+    With ``expected_version`` (the version the caller read), raises VersionConflict
+    instead of writing over a version the caller hasn't seen."""
+    todos_transport = _todos_transport(drive_service, folder_id)
+    check_version(todos_transport, TODOS_FILE, expected_version)
     content = json.dumps(todos_data, indent=2, ensure_ascii=False)
     todos_transport.upload_file(TODOS_FILE, content)
+    return document_version(content)
 
 
 # Agent-facing CRUD helpers (used by the MCP tools below and reusable directly)
