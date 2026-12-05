@@ -51,7 +51,7 @@ async function startHeldPush(page) {
 
 async function finishHeldPush(page, status) {
     await page.evaluate((route, s) => {
-        __net.respond(route, s, s < 300 ? { status: 'ok' } : { error: 'boom' });
+        if (s >= 300) __net.respond(route, s, { error: 'boom' });
         __net.release(route);
         return window.__push;
     }, SYNC, status);
@@ -156,8 +156,9 @@ test('a poll with nothing pending reconciles local todos to the cloud copy', asy
     // Control for the two tests above: the same empty remote does delete once synced.
     await createTodo(page, 'deleted elsewhere');
     await fireOnly(page);
+    await page.evaluate(r => __net.respond(r, 200, { todos: [], lists: [] }), POLL);
     assert.equal(await page.evaluate(() => Storage.refreshTodosFromCloudIfChanged()), true);
-    assert.equal(await page.evaluate(r => __net.count(r), POLL), 1);
+    assert.equal(await page.evaluate(r => __net.count(r), POLL), 2, 'the push read the cloud copy, then the poll');
     assert.deepEqual(await todoTitles(page), []);
 });
 
@@ -385,6 +386,90 @@ test('a report counts days in the timezone it is given', async ({ page }) => {
 
 test('a report for an unknown period is an error', async ({ page }) => {
     assert.deepEqual(await page.evaluate(() => Storage.getReport('year', '2026-11-03', 'UTC')), { error: 'Invalid period' });
+});
+
+// The OS kills the app: the page comes back over the same IndexedDB with fresh
+// module state, offline or online. `before` runs ahead of sign-in, as the
+// network a start-up push meets.
+async function reload(page, { offline = false, before = null } = {}) {
+    await page.evaluate(o => (o ? sessionStorage.setItem('__offline', '1') : sessionStorage.removeItem('__offline')), offline);
+    await page.reload({ waitUntil: 'load' });
+    if (before) await page.evaluate(before);
+    await signIn(page);
+}
+const goOffline = page => page.evaluate(() => window.dispatchEvent(new Event('offline')));
+const goOnline = page => page.evaluate(() => window.dispatchEvent(new Event('online')));
+const pushed = (page, kind) => page.waitForFunction(k => !Storage[`_${k}SyncPending`], {}, kind);
+const cloudTitles = page => page.evaluate(() => __net.cloud.todos.todos.map(t => t.title).sort());
+
+test('todos edited offline survive an offline reload and push on reconnect', async ({ page }) => {
+    await createTodo(page, 'from before');
+    await fireOnly(page);
+    await goOffline(page);
+    const [before] = await page.evaluate(() => Storage.getTodos());
+    await page.evaluate(id => Storage.updateTodo(id, { title: 'renamed offline' }), before.id);
+    await createTodo(page, 'made offline');
+
+    await reload(page, { offline: true });
+    assert.equal(await page.evaluate(() => Storage._todoSyncPending), true, 'the reload remembers the edits');
+    await goOnline(page);
+    await pushed(page, 'todo');
+    assert.deepEqual(await cloudTitles(page), ['made offline', 'renamed offline']);
+    // Nothing pending now: the load takes the cloud copy, which holds the edits.
+    assert.equal(await page.evaluate(() => Storage.loadTodosFromCloud()), true);
+    assert.deepEqual((await todoTitles(page)).sort(), ['made offline', 'renamed offline']);
+});
+
+test('discussions edited offline push before the first online load after a reload', async ({ page }) => {
+    await goOffline(page);
+    await page.evaluate(() => Storage.createDiscussion({ topic: 'made offline' }));
+    await reload(page, { before: () => __net.hold('POST /api/discussions/sync') });
+    // The start-up push is in flight; the page's first load must not replace the edit.
+    assert.equal(await page.evaluate(() => Storage.loadDiscussionsFromCloud()), false);
+    await page.evaluate(() => __net.release('POST /api/discussions/sync'));
+    await pushed(page, 'discussion');
+    assert.deepEqual(await page.evaluate(() => __net.cloud.discussions.discussions.map(d => d.topic)), ['made offline']);
+    assert.deepEqual(await page.evaluate(async () => (await Storage.getDiscussions()).map(d => d.topic)), ['made offline']);
+});
+
+test('a trip edited offline is not deleted by the first online load after a reload', async ({ page }) => {
+    await goOffline(page);
+    const trip = await saveTrip(page, { name: 'Lisbon' });
+    await reload(page, { before: () => {
+        // The cloud has never heard of the trip, and the push waits.
+        __net.respond('GET /api/travel/sync', 200, { trips: [], history: [], reset: true });
+        __net.hold('POST /api/travel/sync');
+    } });
+    assert.equal(await page.evaluate(() => Storage.loadTravelFromCloud()), false);
+    assert.equal(await page.evaluate(id => Storage.getTrip(id).then(t => t && t.name), trip.id), 'Lisbon');
+    await page.evaluate(t => {
+        __net.respond('POST /api/travel/sync', 200, { status: 'ok', trips: [t], history: [], reset: true });
+        __net.release('POST /api/travel/sync');
+    }, trip);
+    await pushed(page, 'travel');
+    const [body] = await travelPushes(page);
+    assert.deepEqual(body.trips.map(t => t.name), ['Lisbon']);
+    assert.equal(await page.evaluate(id => Storage.getTrip(id).then(t => t && t.name), trip.id), 'Lisbon');
+});
+
+test('a push after a reload merges with a newer cloud copy instead of replacing it', async ({ page }) => {
+    await createTodo(page, 'kept here, deleted there');
+    await createTodo(page, 'deleted here');
+    await fireOnly(page);
+    await goOffline(page);
+    const doomed = (await page.evaluate(() => Storage.getTodos())).find(t => t.title === 'deleted here');
+    await page.evaluate(id => Storage.deleteTodo(id), doomed.id);
+    await createTodo(page, 'made offline');
+
+    // Meanwhile an agent drops one to-do and adds another over MCP.
+    await reload(page, { before: () => {
+        const doc = __net.cloud.todos;
+        doc.todos = doc.todos.filter(t => t.title !== 'kept here, deleted there');
+        doc.todos.push({ id: 'agent-1', title: 'added by an agent', status: 'pending' });
+    } });
+    await pushed(page, 'todo');
+    assert.deepEqual(await cloudTitles(page), ['added by an agent', 'made offline']);
+    assert.deepEqual((await todoTitles(page)).sort(), ['added by an agent', 'made offline']);
 });
 
 const HISTORY = 'GET /api/rt/ticket/7/history';
@@ -864,7 +949,8 @@ test("Social's localStorage copy moves into IndexedDB on upgrade", async ({ page
         try {
             const page = await context.newPage();
             // No network in the sandbox makes Chrome report offline; the pages only use 127.0.0.1.
-            await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }));
+            // A test reloads offline by setting __offline (see reload).
+            await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'onLine', { get: () => !sessionStorage.getItem('__offline'), configurable: true }));
             page.setDefaultTimeout(10000);
             const errors = [];
             page.on('pageerror', err => errors.push(err.message));
