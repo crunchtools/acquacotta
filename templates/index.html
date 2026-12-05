@@ -5499,6 +5499,18 @@
             // Initialize Storage - this loads credentials from IndexedDB and plugin info
             try {
                 await Storage.init({ google_configured: googleConfigured });
+                // Signing in as another account clears the last one's data; ask
+                // first when some of it never reached the cloud.
+                const change = Storage.getAccountSwitch();
+                if (change) {
+                    if (confirm(`${change.from}'s changes to ${change.unsynced.join(', ')} haven't been saved to the cloud.\n\nSigning in as ${change.to} deletes them from this device. Continue?\n\nCancel stays signed in as ${change.from}, so they can sync.`)) {
+                        await Storage.confirmAccountSwitch();
+                    } else {
+                        Storage.cancelAccountSwitch();
+                    }
+                    window.location.reload();
+                    return;
+                }
             } catch (e) {
                 console.error('Storage init failed:', e);
             }
@@ -6108,23 +6120,21 @@
             window.location.href = '/auth/pcloud?user_email=' + encodeURIComponent(authStatus.email);
         }
 
+        // Sign-out removes this account's data from the device; changes that
+        // couldn't reach the cloud are lost, so ask first.
         async function logoutFromGoogle() {
-            // Get spreadsheet ID from SETTINGS (persistent) before logout
-            const spreadsheetId = await Storage.getStoredSpreadsheetId();
-
-            await Storage.logout();
-            authStatus = { logged_in: false, google_configured: true };
-            socialPosts = [];
-            updateAuthUI();
-            await updateStorageIndicator();
-
-            // Populate spreadsheet ID input from SETTINGS (still preserved after logout)
-            if (spreadsheetId) {
-                const input = document.getElementById('login-spreadsheet-id');
-                if (input) {
-                    input.value = spreadsheetId;
-                }
+            let result = await Storage.logout();
+            if (!result.signedOut) {
+                const where = activePluginInfo ? activePluginInfo.name : 'the cloud';
+                const why = Storage.isOnline() ? 'could not be saved' : 'are waiting for a connection';
+                if (!confirm(`Your changes to ${result.unsynced.join(', ')} ${why} to ${where}.\n\nSigning out deletes them from this device. Sign out anyway?`)) return;
+                result = await Storage.logout({ force: true });
             }
+            if (result.uncleared) {
+                alert('Signed out, but some of your data could not be removed from this device yet. It will be removed when the app next loads.');
+            }
+            // Start clean: nothing the last account's tabs drew survives
+            window.location.reload();
         }
 
         let activePluginInfo = null;

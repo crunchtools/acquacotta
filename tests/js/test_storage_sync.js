@@ -462,14 +462,330 @@ test('a failed closed sync keeps the cached closed tickets and reports the error
     assert.deepEqual(await ticketStatuses(page), { 1: 'open', 3: 'resolved' });
 });
 
-test('sign-out clears the RT and Postiz copies but keeps local todos', async ({ page }) => {
-    await page.evaluate(() => Storage.getTicketHistory('7'));
-    await page.evaluate(() => Storage.putCached('social_cache', 'channels', { integrations: [] }));
-    await createTodo(page, 'keep me');
+// Sign-out leaves nothing of the account behind for the next person on the device.
+const goOffline = page => page.evaluate(() => window.dispatchEvent(new Event('offline')));
+// Sign in as someone else in the same page, as the OAuth callback hands it over.
+const signInAs = (page, email, extra = {}) => page.evaluate(async (e, x) => {
+    sessionStorage.setItem('acquacotta_pending_auth', JSON.stringify({
+        credentials: { token: `token-${e}`, user_email: e, ...x },
+        settings: { spreadsheet_id: `sheet-${e}` },
+    }));
+    await Storage.init({ google_configured: true });
+    await Storage.whenInitialSyncDone();
+}, email, extra);
+const everything = page => page.evaluate(async () => ({
+    todos: (await Storage.getTodos()).map(t => t.title),
+    lists: (await Storage.getTodoLists()).map(l => l.name),
+    discussions: (await Storage.getDiscussions()).map(d => d.topic),
+    trips: (await Storage.getTrips()).map(t => t.name),
+    history: (await Storage.getTravelHistory()).length,
+    tickets: (await Storage.getTickets()).map(t => t.id),
+    thread: await Storage.getCached('ticket_history', '7'),
+    social: await Storage.getCached('social_cache', 'channels'),
+    pomodoros: (await Storage.getLocalPomodorosForMigration()).map(p => p.name),
+}));
+const NOTHING = { todos: [], lists: [], discussions: [], trips: [], history: 0, tickets: [], thread: null, social: null, pomodoros: [] };
+
+// A's data on the device, all of it pushed, so sign-out has nothing to ask about.
+async function fillAsA(page) {
+    await page.evaluate(r => __net.respond(r, 200, { configured: true, tickets: [{ id: '1', status: 'open' }] }), ACTIVE);
+    await page.evaluate(r => __net.respond(r, 200, { configured: true, tickets: [] }), CLOSED);
+    // No trips in the answer: the server's merge is what was pushed
+    await page.evaluate(r => __net.respond(r, 200, { status: 'ok', history: [] }), TRAVEL_SYNC);
+    await page.evaluate(() => __net.respond('POST /api/discussions/sync', 200, { status: 'ok' }));
+    await page.evaluate(() => __net.respond('POST /api/sheets/pomodoros', 200, { status: 'ok' }));
+    await page.evaluate(async () => {
+        await Storage.createTodoList({ name: 'A list' });
+        await Storage.createTodo({ title: 'A todo' });
+        await Storage.createDiscussion({ topic: 'A topic' });
+        await Storage.saveTrip({ name: 'A trip' });
+        await Storage.loadTicketsFromCloud();
+        await Storage.getTicketHistory('7');
+        await Storage.putCached('social_cache', 'channels', { integrations: ['a'] });
+        await Storage.createManualPomodoro({ name: 'A pomodoro', type: 'Content', duration_minutes: 25,
+            start_time: '2026-12-01T10:00:00.000Z', end_time: '2026-12-01T10:25:00.000Z' });
+    });
+    for (const { id } of await page.evaluate(() => __timers.list())) await page.evaluate(i => __timers.fire(i), id);
+    await page.evaluate(() => Storage.syncToSheets());
+    assert.deepEqual(await page.evaluate(() => Storage.unsyncedChanges()), []);
+    const a = await everything(page);
+    assert.deepEqual([a.todos, a.discussions, a.trips, a.tickets, a.pomodoros],
+        [['A todo'], ['A topic'], ['A trip'], ['1'], ['A pomodoro']], 'A has data to lose');
+}
+
+test("sign-out A then sign-in B: none of A's data is shown or pushed", async ({ page }) => {
+    await fillAsA(page);
+    assert.deepEqual(await page.evaluate(() => Storage.logout()), { signedOut: true, unsynced: [] });
+    assert.deepEqual(await everything(page), NOTHING, 'signed out, the device holds nothing of A');
+    assert.equal(await page.evaluate(() => Storage.getAuthStatus().logged_in), false);
+    assert.equal(await page.evaluate(() => Storage.getStoredSpreadsheetId()), null, 'no sheet id to pre-fill');
+
+    const before = await page.evaluate(() => __net.calls.length);
+    await signInAs(page, 'b@example.com');
+    await page.evaluate(() => Storage.loadTodosFromCloud());
+    assert.deepEqual(await everything(page), NOTHING, 'B sees nothing of A');
+    await createTodo(page, 'B todo');
+    await fireOnly(page);
+    const pushes = await page.evaluate(n => __net.calls.slice(n).filter(c => c.body), before);
+    assert.deepEqual(pushes.map(c => c.route), [SYNC], 'only B\'s own to-do push');
+    assert.deepEqual(pushes[0].body.todos.map(t => t.title), ['B todo']);
+    assert.deepEqual(pushes[0].body.lists, []);
+});
+
+test("signing in as another account clears the last one's data before loading", async ({ page }) => {
+    // A never signed out (or sign-out couldn't clear): B's sign-in must not inherit it.
+    await page.evaluate(() => Storage.logout({ force: true }));
+    await signInAs(page, 'a@example.com', { pcloud_token: 'a-pcloud' });
+    await fillAsA(page);
+    await signInAs(page, 'b@example.com');
+    assert.deepEqual(await everything(page), NOTHING);
+    const creds = await page.evaluate(() => new Promise((resolve, reject) => {
+        const open = indexedDB.open('acquacotta');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const get = open.result.transaction('auth').objectStore('auth').get('credentials');
+            get.onsuccess = () => { open.result.close(); resolve(get.result); };
+        };
+    }));
+    assert.equal(creds.user_email, 'b@example.com');
+    assert.equal(creds.pcloud_token, undefined, "A's pCloud link does not carry over");
+    assert.equal(await page.evaluate(() => Storage.getStoredSpreadsheetId()), 'sheet-b@example.com');
+});
+
+test('signing in again as the same account keeps its data', async ({ page }) => {
+    await createTodo(page, 'mine');
+    await fireOnly(page);
+    await signInAs(page, 'test@example.com');
+    assert.deepEqual(await todoTitles(page), ['mine']);
+});
+
+test('sign-out pushes an unsynced edit before clearing', async ({ page }) => {
+    await createTodo(page, 'last edit');
+    assert.deepEqual(await page.evaluate(() => Storage.logout()), { signedOut: true, unsynced: [] });
+    const pushed = await page.evaluate(r => __net.calls.filter(c => c.route === r).pop().body, SYNC);
+    assert.deepEqual(pushed.todos.map(t => t.title), ['last edit']);
+    assert.deepEqual(await todoTitles(page), []);
+    assert.deepEqual(await page.evaluate(() => __timers.list()), [], 'no debounce left to fire');
+});
+
+test('offline, sign-out keeps unsynced edits until told to drop them', async ({ page }) => {
+    await goOffline(page);
+    await createTodo(page, 'offline edit');
+    await page.evaluate(() => Storage.createDiscussion({ topic: 'offline topic' }));
+    const refused = await page.evaluate(() => Storage.logout());
+    assert.deepEqual(refused, { signedOut: false, unsynced: ['todos', 'discussions'] });
+    assert.deepEqual(await todoTitles(page), ['offline edit'], 'nothing cleared yet');
+    assert.equal(await page.evaluate(() => Storage.getAuthStatus().logged_in), true);
+    assert.equal(await page.evaluate(r => __net.count(r), SYNC), 0, 'offline: no push attempted');
+
+    assert.deepEqual(await page.evaluate(() => Storage.logout({ force: true })),
+        { signedOut: true, unsynced: ['todos', 'discussions'] });
+    assert.deepEqual(await todoTitles(page), []);
+    assert.equal(await page.evaluate(() => Storage._todoSyncPending), false);
+});
+
+test('a failed push at sign-out is reported, not dropped', async ({ page }) => {
+    await createTodo(page, 'unsaved');
+    await page.evaluate(r => __net.respond(r, 500, { error: 'boom' }), SYNC);
+    assert.deepEqual(await page.evaluate(() => Storage.logout()), { signedOut: false, unsynced: ['todos'] });
+    assert.deepEqual(await todoTitles(page), ['unsaved']);
+});
+
+test('a to-do load still in flight at sign-out does not refill the store', async ({ page }) => {
+    await page.evaluate(r => {
+        __net.respond(r, 200, { todos: [{ id: 'a1', title: "A's", status: 'pending' }], lists: [] });
+        __net.hold(r);
+        window.__load = Storage.loadTodosFromCloud();
+    }, POLL);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POLL);
     await page.evaluate(() => Storage.logout());
-    assert.equal(await page.evaluate(() => Storage.getCached('ticket_history', '7')), null);
-    assert.equal(await page.evaluate(() => Storage.getCached('social_cache', 'channels')), null);
-    assert.deepEqual(await todoTitles(page), ['keep me']);
+    await page.evaluate(r => __net.release(r), POLL);
+    assert.equal(await page.evaluate(() => window.__load), false);
+    assert.deepEqual(await todoTitles(page), []);
+});
+
+// Signing in as another account clears the last one's queue only once it is pushed, or the user agrees.
+const POMO_PUSH = 'POST /api/sheets/pomodoros';
+const SETTINGS_PUSH = 'POST /api/sheets/settings';
+const queueAsA = page => page.evaluate(async (p, st) => {
+    __net.respond(p, 500, { error: 'down' });
+    __net.respond(st, 500, { error: 'down' });
+    await Storage.createManualPomodoro({ name: 'A pomodoro', type: 'Content', duration_minutes: 25,
+        start_time: '2026-12-01T10:00:00.000Z', end_time: '2026-12-01T10:25:00.000Z' });
+    await Storage.saveSetting('daily_minutes_goal', 120);
+    await Storage.syncToSheets();
+}, POMO_PUSH, SETTINGS_PUSH);
+const pomodoroNames = page => page.evaluate(async () => (await Storage.getLocalPomodorosForMigration()).map(p => p.name));
+
+test("another account's sign-in pushes the last one's queue with its credentials, then clears", async ({ page }) => {
+    await queueAsA(page);
+    assert.deepEqual(await page.evaluate(() => Storage.unsyncedChanges()), ['pomodoros', 'settings'], 'settings are named as settings');
+    await page.evaluate((p, st) => { __net.respond(p, 200, { status: 'ok' }); __net.respond(st, 200, { status: 'ok' }); }, POMO_PUSH, SETTINGS_PUSH);
+    const before = await page.evaluate(() => __net.calls.length);
+    await signInAs(page, 'b@example.com');
+    const pushed = await page.evaluate((n, p) => __net.calls.slice(n).filter(c => c.route === p), before, POMO_PUSH);
+    assert.equal(pushed.length, 1);
+    assert.equal(pushed[0].body._credentials.user_email, 'test@example.com', "pushed as A, to A's sheet");
+    assert.equal(pushed[0].body._credentials.spreadsheet_id, 'test-sheet');
+    assert.equal(await page.evaluate(() => Storage.getAccountSwitch()), null);
+    assert.equal(await page.evaluate(() => Storage.getAuthStatus().email), 'b@example.com');
+    assert.deepEqual(await pomodoroNames(page), []);
+});
+
+test("another account's sign-in waits for an answer when the last one's queue won't push", async ({ page }) => {
+    await queueAsA(page);
+    await signInAs(page, 'b@example.com');
+    assert.deepEqual(await page.evaluate(() => Storage.getAccountSwitch()),
+        { from: 'test@example.com', to: 'b@example.com', unsynced: ['pomodoros', 'settings'] });
+    assert.equal(await page.evaluate(() => Storage.getAuthStatus().logged_in), false, 'nobody signed in while it asks');
+    assert.deepEqual(await pomodoroNames(page), ['A pomodoro'], 'nothing cleared before the answer');
+
+    await page.evaluate(() => Storage.confirmAccountSwitch());
+    await page.evaluate(async () => { await Storage.init({ google_configured: true }); await Storage.whenInitialSyncDone(); });
+    assert.equal(await page.evaluate(() => Storage.getAuthStatus().email), 'b@example.com');
+    assert.deepEqual(await pomodoroNames(page), []);
+    assert.deepEqual(await page.evaluate(() => Storage.unsyncedChanges()), []);
+});
+
+test("cancelling another account's sign-in keeps the last one signed in with its queue", async ({ page }) => {
+    await queueAsA(page);
+    await signInAs(page, 'b@example.com');
+    await page.evaluate(() => Storage.cancelAccountSwitch());
+    await page.evaluate(async () => { await Storage.init({ google_configured: true }); await Storage.whenInitialSyncDone(); });
+    assert.equal(await page.evaluate(() => Storage.getAuthStatus().email), 'test@example.com');
+    assert.deepEqual(await pomodoroNames(page), ['A pomodoro']);
+});
+
+test('the same account in another case is not a switch', async ({ page }) => {
+    await createTodo(page, 'mine');
+    await fireOnly(page);
+    await signInAs(page, 'Test@Example.com');
+    assert.deepEqual(await todoTitles(page), ['mine']);
+});
+
+test('an edit held for the first load stops sign-out, and is dropped with it when forced', async ({ page }) => {
+    await page.evaluate(() => {
+        Storage.holdEditsUntilFirstLoad(['todo']);
+        window.__edit = Storage.createTodo({ title: 'held' }).then(() => 'written', e => e.message);
+    });
+    assert.deepEqual(await page.evaluate(() => Storage.logout()), { signedOut: false, unsynced: ['todos'] });
+    assert.deepEqual(await page.evaluate(() => Storage.logout({ force: true })), { signedOut: true, unsynced: ['todos'] });
+    assert.equal(await page.evaluate(() => window.__edit), 'signed out during the load');
+    assert.deepEqual(await todoTitles(page), [], 'the held edit did not land after the clear');
+});
+
+test('a full sync in flight at sign-out does not refill the pomodoros', async ({ page }) => {
+    const PULL = 'GET /api/sheets/pomodoros';
+    await page.evaluate(r => {
+        __net.respond(r, 200, [{ id: 'p1', name: "A's", start_time: '2026-12-01T10:00:00.000Z' }]);
+        __net.hold(r);
+        window.__sync = Storage.fullSync().then(() => 'done', e => e.message);
+    }, PULL);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, PULL);
+    await page.evaluate(() => Storage.logout());
+    await page.evaluate(r => __net.release(r), PULL);
+    assert.equal(await page.evaluate(() => window.__sync), 'signed out during the load');
+    assert.deepEqual(await pomodoroNames(page), []);
+});
+
+test("a store that won't clear at sign-out is cleared by the next account's sign-in", async ({ page }) => {
+    await createTodo(page, "A's");
+    await fireOnly(page);
+    await page.evaluate(async () => {
+        const clear = IDBObjectStore.prototype.clear;
+        IDBObjectStore.prototype.clear = function() {
+            if (this.name === 'todos') throw new Error('stuck');
+            return clear.call(this);
+        };
+        try { window.__out = await Storage.logout(); } finally { IDBObjectStore.prototype.clear = clear; }
+    });
+    assert.deepEqual(await page.evaluate(() => window.__out), { signedOut: true, unsynced: [], uncleared: ['todos'] });
+    assert.deepEqual(await todoTitles(page), ["A's"], 'the stuck store kept its data');
+    await signInAs(page, 'b@example.com');
+    assert.deepEqual(await todoTitles(page), [], 'B\'s sign-in cleared it first');
+});
+
+test("a store that won't clear at sign-out is cleared on the next load, signed out", async ({ page }) => {
+    await createTodo(page, "A's");
+    await fireOnly(page);
+    await page.evaluate(async () => {
+        const clear = IDBObjectStore.prototype.clear;
+        IDBObjectStore.prototype.clear = function() {
+            if (this.name === 'todos') throw new Error('stuck');
+            return clear.call(this);
+        };
+        try { await Storage.logout(); } finally { IDBObjectStore.prototype.clear = clear; }
+    });
+    await page.evaluate(() => Storage.init({ google_configured: true }));
+    assert.equal(await page.evaluate(() => Storage.getAuthStatus().logged_in), false);
+    assert.deepEqual(await todoTitles(page), []);
+});
+
+test('a store left uncleared is retried on the next load even if the AUTH mark was lost', async ({ page }) => {
+    await createTodo(page, "A's");
+    await fireOnly(page);
+    await page.evaluate(async () => {
+        const clear = IDBObjectStore.prototype.clear;
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.clear = function() {
+            if (this.name === 'todos') throw new Error('stuck');
+            return clear.call(this);
+        };
+        IDBObjectStore.prototype.put = function(record, ...rest) {
+            if (this.name === 'auth' && record && record.key === 'uncleared') throw new Error('auth broken');
+            return put.call(this, record, ...rest);
+        };
+        try { await Storage.logout(); } finally {
+            IDBObjectStore.prototype.clear = clear;
+            IDBObjectStore.prototype.put = put;
+        }
+    });
+    await page.evaluate(() => Storage.init({ google_configured: true }));
+    assert.deepEqual(await todoTitles(page), []);
+    assert.equal(await page.evaluate(() => localStorage.getItem('acquacotta_uncleared')), null);
+});
+
+// Each cloud path, held in flight across a sign-out, must not write the account back.
+test('a travel, discussion or ticket load in flight at sign-out does not refill its store', async ({ page }) => {
+    const held = ['GET /api/travel/sync?incremental=1', 'GET /api/discussions/sync', ACTIVE];
+    await page.evaluate((h, c) => {
+        __net.respond(h[0], 200, { trips: [{ id: 't1', name: "A's trip", items: [] }], history: [] });
+        __net.respond(h[1], 200, { discussions: [{ id: 'd1', topic: "A's topic", status: 'open' }] });
+        __net.respond(h[2], 200, { configured: true, tickets: [{ id: '1', status: 'open' }] });
+        __net.respond(c, 200, { configured: true, tickets: [] });
+        h.forEach(route => __net.hold(route));
+        window.__loads = Promise.all([Storage.loadTravelFromCloud(), Storage.loadDiscussionsFromCloud(), Storage.loadTicketsFromCloud()]);
+    }, held, CLOSED);
+    await page.waitForFunction(h => h.every(r => __net.heldCount(r) === 1), {}, held);
+    await page.evaluate(() => Storage.logout());
+    await page.evaluate(h => { h.forEach(r => __net.release(r)); return window.__loads; }, held);
+    const left = await everything(page);
+    assert.deepEqual([left.trips, left.history, left.discussions, left.tickets], [[], 0, [], []]);
+});
+
+test('a pomodoro push in flight at sign-out does not recreate the queue or the pomodoro', async ({ page }) => {
+    await page.evaluate(r => __net.hold(r), POMO_PUSH);
+    await page.evaluate(() => { window.__made = Storage.createManualPomodoro({ name: 'A pomodoro', type: 'Content', duration_minutes: 25,
+        start_time: '2026-12-01T10:00:00.000Z', end_time: '2026-12-01T10:25:00.000Z' }); });
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, POMO_PUSH);
+    await page.evaluate(() => window.__made);
+    await page.evaluate(() => Storage.logout({ force: true }));
+    await page.evaluate(r => { __net.respond(r, 200, { status: 'ok' }); __net.release(r); }, POMO_PUSH);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(r)));
+    assert.deepEqual(await pomodoroNames(page), []);
+    assert.deepEqual(await page.evaluate(() => Storage.unsyncedChanges()), [], 'no queue entry came back');
+});
+
+test('a to-do edited offline is marked pending and pushed on reconnect', async ({ page }) => {
+    await goOffline(page);
+    await createTodo(page, 'on the train');
+    let s = await state(page);
+    assert.equal(s.pending, true);
+    assert.deepEqual(s.timers, [], 'no push scheduled while offline');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForFunction(r => __net.count(r) === 1, {}, SYNC);
+    const pushed = await page.evaluate(r => __net.calls.find(c => c.route === r).body, SYNC);
+    assert.deepEqual(pushed.todos.map(t => t.title), ['on the train']);
 });
 
 test('offline, a cached thread comes from IndexedDB and RT is not asked', async ({ page }) => {

@@ -7,3 +7,11 @@ file = "mcp_tokens.py"
 evidence = "seal_share"
 status = "not-a-bug"
 reason = "By design, as with the MCP tokens beside it: the server is stateless (constitution I and II), so a live share link must carry what reaches the owner's Drive. The refresh token is Fernet-sealed with the server key, never readable by a link holder, decrypted only in memory per request, and the endpoint serves one trip, read-only, only while that trip still carries the link's share id. A server-side share record would need state the server is not allowed to keep."
+
+[[findings]]
+agent = "general"
+category = "quality"
+file = "static/js/storage.js"
+evidence = "const saved = { storedCredentials, cachedLocationFields, authStatus };"
+status = "not-a-bug"
+reason = "flushQueueAs runs only from consumePendingAuth, the first step of Storage.init, before any load, poll or timer has started, so no other work can observe the borrowed credentials. Threading credentials through processSyncQueue, syncOperationToSheets and authenticatedFetch would touch every request path for one call site."
