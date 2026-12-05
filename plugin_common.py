@@ -11,6 +11,7 @@ serve the plugins whose web UI pushes a whole document back (Todos, Discussions)
 """
 
 import copy
+import functools
 import hashlib
 import ipaddress
 import json
@@ -137,6 +138,24 @@ def update_document(read_versioned, write, mutate, attempts=UPDATE_ATTEMPTS):
         except VersionConflict:
             continue
     return _update_once(read_versioned, write, mutate)
+
+
+CONFLICT_MESSAGE = "The document changed elsewhere since it was read; retry the call."
+
+
+def conflicts_as_tool_errors(tool):
+    """Wrap an MCP tool so a VersionConflict that outlasts update_document's retries
+    reaches the agent as a ToolError it can act on, not the bare version hash."""
+    from fastmcp.exceptions import ToolError
+
+    @functools.wraps(tool)
+    def wrapper(*args, **kwargs):
+        try:
+            return tool(*args, **kwargs)
+        except VersionConflict as exc:
+            raise ToolError(CONFLICT_MESSAGE) from exc
+
+    return wrapper
 
 
 def _update_once(read_versioned, write, mutate):

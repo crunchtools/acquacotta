@@ -1,5 +1,6 @@
 """Conditional writes on /api/todos/sync and /api/discussions/sync (X-Acquacotta-Version)."""
 
+import asyncio
 import json
 import uuid
 from collections.abc import Callable
@@ -385,6 +386,39 @@ class TestMcpHelperRacingSyncPost:
         todo = todos_plugin.add_todo(None, "root", "From the agent")
         assert todo["id"] in self._stored_todos(drive)
         assert len(self._stored_todos(drive)) == plugin_common.UPDATE_ATTEMPTS + 1
+
+    @pytest.fixture
+    def call_tool(self):
+        """Call an MCP tool the way an agent does, through a FastMCP instance."""
+        from fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        for plugin in (todos_plugin, discussions_plugin):
+            plugin.register_mcp_tools(mcp, lambda: {"service": None, "folder_id": "root", "email": "x@example.com"})
+        return lambda tool, **kwargs: asyncio.run(mcp.call_tool(tool, kwargs))
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            (todos_plugin, "write_todos", "create_todo", {"title": "From the agent"}),
+            (discussions_plugin, "write_discussions", "create_discussion", {"topic": "From the agent"}),
+        ],
+    )
+    def test_a_tool_that_runs_out_of_attempts_says_to_retry(self, drive, monkeypatch, call_tool, case):
+        from fastmcp.exceptions import ToolError
+
+        plugin, writer, tool, kwargs = case
+        attempts = []
+
+        def always_overtaken(*_args, **_kwargs):
+            attempts.append(1)
+            raise VersionConflict("0123abcd")
+
+        monkeypatch.setattr(plugin, writer, always_overtaken)
+        with pytest.raises(ToolError, match="changed elsewhere since it was read; retry") as raised:
+            call_tool(tool, **kwargs)
+        assert "0123abcd" not in str(raised.value)
+        assert len(attempts) == plugin_common.UPDATE_ATTEMPTS
 
     def test_a_helper_that_changes_nothing_does_not_write(self, drive, monkeypatch):
         drive[todos_plugin.TODOS_FILE] = json.dumps({"todos": [make_todo(0)], "lists": []})
