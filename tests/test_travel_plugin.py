@@ -284,7 +284,7 @@ class TestBoundedHistory:
         phone = tp.read_travel(None, "f")
         base = phone["history"][-1]["id"]
         japan = tp.add_trip(None, "f", {"name": "Japan"})
-        tp.modify_trip(None, "f", trip["id"], {"hotel": "Park Hyatt"})
+        tp.modify_trip(None, "f", trip["id"], {"hotel": "Hotel Fictiva"})
         for k in range(tp._HISTORY_MAX):
             tp.modify_trip(None, "f", japan["id"], {"notes": str(k)})
         doc = store["doc"]
@@ -293,18 +293,18 @@ class TestBoundedHistory:
         synced = tp.sync_from_web(None, "f", phone["trips"], base, "phone")
         by_name = {t["name"]: t for t in synced["trips"]}
         assert "Japan" in by_name, "a trip created after the browser's base is not dropped"
-        assert by_name["London"]["hotel"] == "Park Hyatt", "an edit after the base is not reverted"
+        assert by_name["London"]["hotel"] == "Hotel Fictiva", "an edit after the base is not reverted"
         assert synced["reset"] is True
 
     def test_a_base_at_the_checkpoint_saw_everything_folded(self, store, small):
         trip = self._edits(tp._HISTORY_MAX + 1)
         doc = store["doc"]
         base = doc["checkpoint"]["id"]
-        stale = [{**trip, "room": "from the checkpoint", "flight": "UA 1"}]
+        stale = [{**trip, "room": "from the checkpoint", "flight": "ZZ 101"}]
         tp.sync_from_web(None, "f", stale, base, "tab")
         stored = store["doc"]["trips"][0]
         assert stored["room"] == str(tp._HISTORY_MAX), "a kept change after the checkpoint is not undone"
-        assert stored["flight"] == "UA 1", "the browser's other edits land: it saw everything folded"
+        assert stored["flight"] == "ZZ 101", "the browser's other edits land: it saw everything folded"
 
     def test_an_undo_that_folds_still_returns_its_entries(self, store, small):
         trip = tp.add_trip(None, "f", {"name": "London"})
