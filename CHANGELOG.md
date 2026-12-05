@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.41.0] - 2026-12-05
+
 ### Fixed
 
 - Signing out now removes the account's to-dos, discussions, trips, tickets, pomodoros and
