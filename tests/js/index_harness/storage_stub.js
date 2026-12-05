@@ -142,6 +142,8 @@
         // loadTodos() creates a list and reloads until one exists.
         getTodoLists: async () => clone(cfg.todoLists || [{ id: 'general', name: 'General', sort_order: 0 }]),
         canSeedTodos: () => true,
+        // Synchronous in storage.js: no sign-in is waiting on an account switch.
+        getAccountSwitch: () => null,
         getTodos: async () => clone(cfg.todos || []),
         getDiscussions: async () => clone(cfg.discussions || []),
         getTrips: async () => clone(cfg.trips || []),
