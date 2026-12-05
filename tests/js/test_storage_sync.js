@@ -153,13 +153,59 @@ test('a poll after a failed push does not delete the unsynced todos', async ({ p
 });
 
 test('a poll with nothing pending reconciles local todos to the cloud copy', async ({ page }) => {
-    // Control for the two tests above: the same empty remote does delete once synced.
+    // Control for the two tests above: once synced, a remote without the to-do deletes it.
     await createTodo(page, 'deleted elsewhere');
     await fireOnly(page);
-    await page.evaluate(r => __net.respond(r, 200, { todos: [], lists: [] }), POLL);
+    await page.evaluate(r => __net.respond(r, 200, { todos: [{ id: 'c1', title: 'cloud', status: 'pending' }], lists: [] }), POLL);
     assert.equal(await page.evaluate(() => Storage.refreshTodosFromCloudIfChanged()), true);
     assert.equal(await page.evaluate(r => __net.count(r), POLL), 2, 'the push read the cloud copy, then the poll');
-    assert.deepEqual(await todoTitles(page), []);
+    assert.deepEqual(await todoTitles(page), ['cloud']);
+});
+
+// The server answers a missing or unreadable file as an empty document: a poll
+// or load takes it as unreadable over records this device holds, as a push does.
+const discussionTopics = page => page.evaluate(async () => (await Storage.getDiscussions()).map(d => d.topic));
+const EMPTY = { todos: { todos: [], lists: [] }, discussions: { discussions: [] } };
+
+for (const [what, call] of [['poll', 'refreshTodosFromCloudIfChanged'], ['load', 'loadTodosFromCloud']]) {
+    test(`a to-do ${what} answered with an empty document keeps the synced to-dos`, async ({ page }) => {
+        await createTodo(page, 'kept');
+        await fireOnly(page);
+        await page.evaluate(empty => { __net.cloud.todos = empty; }, EMPTY.todos);
+        assert.equal(await page.evaluate(c => Storage[c](), call), false);
+        assert.deepEqual(await todoTitles(page), ['kept']);
+        // The base still holds them, so the next push restores the cloud copy.
+        await createTodo(page, 'new');
+        await fireOnly(page);
+        assert.deepEqual(await cloudTitles(page), ['kept', 'new']);
+    });
+}
+
+for (const [what, call] of [['poll', 'refreshDiscussionsFromCloudIfChanged'], ['load', 'loadDiscussionsFromCloud']]) {
+    test(`a discussion ${what} answered with an empty document keeps the synced discussions`, async ({ page }) => {
+        await page.evaluate(() => Storage.createDiscussion({ topic: 'kept' }));
+        await fireOnly(page);
+        await page.evaluate(empty => { __net.cloud.discussions = empty; }, EMPTY.discussions);
+        assert.equal(await page.evaluate(c => Storage[c](), call), false);
+        assert.deepEqual(await discussionTopics(page), ['kept']);
+    });
+}
+
+test('a load answered with an empty document keeps local to-dos that have no base', async ({ page }) => {
+    // As left by a version that kept no base: only the local copy holds records.
+    await page.evaluate(() => new Promise((resolve, reject) => {
+        const open = indexedDB.open('acquacotta');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const tx = open.result.transaction(['todos', 'sync_status'], 'readwrite');
+            tx.objectStore('todos').put({ id: 't1', title: 'kept', status: 'pending' });
+            tx.objectStore('sync_status').delete('base_todo');
+            tx.oncomplete = () => { open.result.close(); resolve(); };
+        };
+    }));
+    assert.equal(await page.evaluate(() => Storage.loadTodosFromCloud()), false);
+    assert.equal(await page.evaluate(() => Storage.refreshTodosFromCloudIfChanged()), false);
+    assert.deepEqual(await todoTitles(page), ['kept']);
 });
 
 test('a poll skips an edit made while its fetch was in flight', async ({ page }) => {

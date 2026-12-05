@@ -271,6 +271,10 @@
         return dbTransaction(storeName, 'readonly', (store) => store.getAll());
     }
 
+    function countInStore(storeName) {
+        return dbTransaction(storeName, 'readonly', (store) => store.count());
+    }
+
     /**
      * Get records from a store index within a key range
      */
@@ -472,6 +476,11 @@
             }
         }
         return failed;
+    }
+
+    // True when a Todos or Discussions document holds no records in any collection.
+    function isEmptyDoc(kind, doc) {
+        return Object.keys(DOCUMENTS[kind].stores).every(field => !(doc[field] || []).length);
     }
 
     // A record as text with its keys sorted, so equal records compare equal.
@@ -2259,6 +2268,21 @@
             return putInStore(STORES.SYNC_STATUS, this._baseRecord(kind, doc));
         },
 
+        // A load or poll's version of _pushDocument's guard: an empty cloud document
+        // over a base or local copy that holds records is taken as unreadable, and
+        // this device's copy left alone. A list emptied on purpose elsewhere comes
+        // back from this device's next push instead of deleting everything here.
+        _emptyOverLocal: async function(kind, cloud) {
+            if (!isEmptyDoc(kind, cloud)) return false;
+            const base = await getFromStore(STORES.SYNC_STATUS, `base_${kind}`);
+            let held = base && !isEmptyDoc(kind, base.value);
+            for (const store of Object.values(DOCUMENTS[kind].stores)) {
+                held = held || (await countInStore(store)) > 0;
+            }
+            if (held) console.warn(`The cloud ${kind} document came back empty; keeping this device's copy`);
+            return held;
+        },
+
         _baseRecord: function(kind, doc) {
             const value = {};
             for (const field of Object.keys(DOCUMENTS[kind].stores)) value[field] = doc[field] || [];
@@ -2281,8 +2305,7 @@
             // The server answers a missing or unreadable file as an empty document.
             // Against a base that held records, take it as unreadable, not as
             // everything deleted elsewhere: push this device's copy over it.
-            const fields = Object.keys(stores);
-            if (base && fields.every(f => !(cloud[f] || []).length) && fields.some(f => (base.value[f] || []).length)) {
+            if (base && isEmptyDoc(kind, cloud) && !isEmptyDoc(kind, base.value)) {
                 console.warn(`The cloud ${kind} document came back empty; keeping this device's copy`);
                 cloud = base.value;
             }
@@ -2428,6 +2451,7 @@
                 const remoteLists = payload.lists || [];
                 const sig = this._todoSignature(remoteTodos, remoteLists);
                 if (sig === this._lastTodoSignature) return false;
+                if (await this._emptyOverLocal('todo', payload)) return false;
 
                 const localTodos = await getAllFromStore(STORES.TODOS);
                 const localLists = await getAllFromStore(STORES.TODO_LISTS);
@@ -2464,7 +2488,8 @@
                 const res = await authenticatedFetch('/api/todos/sync');
                 if (!res.ok) return false;
                 const syncPayload = await res.json();
-                if (this._todoSyncPending) return false;  // re-check after the await
+                if (await this._emptyOverLocal('todo', syncPayload)) return false;
+                if (this._todoSyncPending) return false;  // re-check after the awaits
                 sameAccount(generation);
                 // The todos plugin's data (todos + their lists) commits atomically.
                 await bulkPut({
@@ -2636,6 +2661,7 @@
                 const remote = payload.discussions || [];
                 const sig = this._discussionSignature(remote);
                 if (sig === this._lastDiscussionSignature) return false;
+                if (await this._emptyOverLocal('discussion', payload)) return false;
 
                 const local = await getAllFromStore(STORES.DISCUSSIONS);
                 // Final guard: a local edit may have landed during the reads above.
@@ -2919,6 +2945,7 @@
                 if (!res.ok) return false;
                 if (this._discussionSyncPending) return false;  // re-check after the await
                 const payload = await res.json();
+                if (await this._emptyOverLocal('discussion', payload)) return false;
                 const remote = payload.discussions || [];
                 // Full replace: drop local records the cloud no longer has (deleted on
                 // another device / via MCP) so a stale copy can't be resurrected on the
