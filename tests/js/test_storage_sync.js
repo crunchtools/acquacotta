@@ -530,6 +530,17 @@ test("a failed push doesn't later pass the cloud's change off as this device's",
     assert.equal(await notesHere(), 'R2');
 });
 
+test('an empty cloud copy against a synced base deletes nothing, and the push restores it', async ({ page }) => {
+    await createTodo(page, 'kept');
+    await fireOnly(page);
+    // The server lost or couldn't read the file: it answers an empty document.
+    await page.evaluate(() => { __net.cloud.todos = { todos: [], lists: [] }; });
+    await createTodo(page, 'new');
+    await fireOnly(page);
+    assert.deepEqual(await cloudTitles(page), ['kept', 'new']);
+    assert.deepEqual((await todoTitles(page)).sort(), ['kept', 'new']);
+});
+
 const HISTORY = 'GET /api/rt/ticket/7/history';
 const contents = history => (history || []).map(t => t.content);
 

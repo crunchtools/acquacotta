@@ -2240,8 +2240,16 @@
             const writes = this._writes[kind];
             const res = await authenticatedFetch(route);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const cloud = await res.json();
+            let cloud = await res.json();
             const base = await getFromStore(STORES.SYNC_STATUS, `base_${kind}`);
+            // The server answers a missing or unreadable file as an empty document.
+            // Against a base that held records, take it as unreadable, not as
+            // everything deleted elsewhere: push this device's copy over it.
+            const fields = Object.keys(stores);
+            if (base && fields.every(f => !(cloud[f] || []).length) && fields.some(f => (base.value[f] || []).length)) {
+                console.warn(`The cloud ${kind} document came back empty; keeping this device's copy`);
+                cloud = base.value;
+            }
             const doc = {};
             const seen = {};
             const deltas = [];
