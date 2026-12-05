@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.42.0] - 2026-12-05
+
 ### Fixed
 
 - A To-do or Discussions save no longer loses a change another device or an agent made
