@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.42.1] - 2026-12-05
+
 ### Fixed
 
 - An agent's To-do or Discussions change (add, edit, complete, reorder, delete) no
