@@ -15,19 +15,19 @@ import discussions_plugin
 def store(monkeypatch):
     """In-memory discussions document standing in for Drive read/write.
 
-    read returns a fresh copy each call (like parsing JSON off Drive) so writes
+    read returns a fresh copy (and a fixed version) each call (like parsing JSON off Drive) so writes
     replace, rather than alias, the stored document.
     """
     doc = {"discussions": []}
 
     def fake_read(_drive, _folder):
-        return copy.deepcopy(doc)
+        return copy.deepcopy(doc), "version"
 
-    def fake_write(_drive, _folder, data):
+    def fake_write(_drive, _folder, data, _expected_version=None):
         doc.clear()
         doc.update(copy.deepcopy(data))
 
-    monkeypatch.setattr(discussions_plugin, "read_discussions", fake_read)
+    monkeypatch.setattr(discussions_plugin, "read_discussions_versioned", fake_read)
     monkeypatch.setattr(discussions_plugin, "write_discussions", fake_write)
     return doc
 

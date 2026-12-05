@@ -6,10 +6,11 @@ key, and fetches URLs the user supplied. The encryption, the Drive folder layout
 and the public-address check live here once, so a fix to any of them reaches
 every plugin.
 
-The conditional-write helpers (document_version, VersionConflict) serve the
-plugins whose web UI pushes a whole document back (Todos, Discussions).
+The conditional-write helpers (document_version, VersionConflict, update_document)
+serve the plugins whose web UI pushes a whole document back (Todos, Discussions).
 """
 
+import copy
 import hashlib
 import ipaddress
 import json
@@ -112,6 +113,39 @@ def check_version(transport, filename, expected):
     current = document_version(transport.download_file(filename))
     if current != expected:
         raise VersionConflict(current)
+
+
+# Tries a server-side read-modify-write gets before it gives up; matches the
+# browser push's three attempts in static/js/storage.js.
+UPDATE_ATTEMPTS = 3
+
+
+def update_document(read_versioned, write, mutate, attempts=UPDATE_ATTEMPTS):
+    """Read a document, apply ``mutate`` and write it back only over the version read.
+
+    ``read_versioned()`` returns ``(doc, version)``; ``write(doc, version)`` writes
+    conditionally and raises VersionConflict when the stored file moved on, as when a
+    browser push lands between the read and the write. ``mutate(doc)`` edits ``doc``
+    in place and returns the caller's result; it runs again on each fresh read, so a
+    retry applies the change on top of the other writer's instead of over it. Nothing
+    is written when ``mutate`` leaves the document unchanged.
+
+    Raises VersionConflict once ``attempts`` reads have each been overtaken."""
+    for _ in range(attempts - 1):
+        try:
+            return _update_once(read_versioned, write, mutate)
+        except VersionConflict:
+            continue
+    return _update_once(read_versioned, write, mutate)
+
+
+def _update_once(read_versioned, write, mutate):
+    doc, version = read_versioned()
+    before = copy.deepcopy(doc)
+    result = mutate(doc)
+    if doc != before:
+        write(doc, version)
+    return result
 
 
 def config_transport(service, root_folder_id, plugin_id):

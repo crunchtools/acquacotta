@@ -249,3 +249,173 @@ class TestPluginCommon:
 
     def test_version_conflict_is_exported(self):
         assert issubclass(plugin_common.VersionConflict, Exception)
+
+
+def _browser_push(session, kind_spec, record):
+    """The storage.js push: fetch the document and its version, add ``record``, post it back."""
+    response, doc = _get(session, kind_spec)
+    records = doc[kind_spec[1]] + [record]
+    assert _post(session, kind_spec, records, response.headers[VERSION]).status_code == 200
+
+
+def _push_after_reads(monkeypatch, plugin, reader, push, times=1):
+    """Run ``push`` right after each of the helper's first ``times`` reads, so it lands
+    between the helper's read and its write."""
+    real = getattr(plugin, reader)
+    pending = [times]
+    pushing = [False]  # the push's own GET reads through this reader too
+
+    def racing_read(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if pending[0] and not pushing[0]:
+            pending[0] -= 1
+            pushing[0] = True
+            try:
+                push()
+            finally:
+                pushing[0] = False
+        return result
+
+    monkeypatch.setattr(plugin, reader, racing_read)
+
+
+TODOS, DISCUSSIONS = KINDS["todos"], KINDS["discussions"]
+make_todo, make_discussion = TODOS[2], DISCUSSIONS[2]
+
+
+class TestMcpHelperRacingSyncPost:
+    """An MCP helper's read-modify-write and a browser push that lands inside it: both survive."""
+
+    @pytest.fixture
+    def race_todos(self, authenticated_session, drive, monkeypatch):
+        assert _post(authenticated_session, TODOS, [make_todo(0)]).status_code == 200
+
+        def arm(times=1):
+            pushes = iter(range(100, 100 + times))
+            _push_after_reads(
+                monkeypatch,
+                todos_plugin,
+                "read_todos_versioned",
+                lambda: _browser_push(authenticated_session, TODOS, make_todo(next(pushes))),
+                times,
+            )
+
+        return arm
+
+    @pytest.fixture
+    def race_discussions(self, authenticated_session, drive, monkeypatch):
+        assert _post(authenticated_session, DISCUSSIONS, [make_discussion(1)]).status_code == 200
+
+        def arm(times=1):
+            pushes = iter(range(100, 100 + times))
+            _push_after_reads(
+                monkeypatch,
+                discussions_plugin,
+                "read_discussions_versioned",
+                lambda: _browser_push(authenticated_session, DISCUSSIONS, make_discussion(next(pushes))),
+                times,
+            )
+
+        return arm
+
+    def _stored_todos(self, drive):
+        return {t["id"]: t for t in json.loads(drive[todos_plugin.TODOS_FILE])["todos"]}
+
+    def _stored_discussions(self, drive):
+        return {d["id"]: d for d in json.loads(drive[discussions_plugin.DISCUSSIONS_FILE])["discussions"]}
+
+    def test_add_todo_keeps_the_browser_push(self, drive, race_todos):
+        race_todos()
+        todo = todos_plugin.add_todo(None, "root", "From the agent")
+        assert set(self._stored_todos(drive)) == {"todo-0", "todo-100", todo["id"]}
+
+    def test_modify_todo_keeps_the_browser_push(self, drive, race_todos):
+        race_todos()
+        todos_plugin.modify_todo(None, "root", "todo-0", {"title": "Renamed"})
+        stored = self._stored_todos(drive)
+        assert set(stored) == {"todo-0", "todo-100"}
+        assert stored["todo-0"]["title"] == "Renamed"
+
+    def test_set_todo_status_keeps_the_browser_push(self, drive, race_todos):
+        race_todos()
+        assert todos_plugin.set_todo_status(None, "root", "todo-0", "completed")["status"] == "completed"
+        stored = self._stored_todos(drive)
+        assert set(stored) == {"todo-0", "todo-100"}
+        assert stored["todo-0"]["status"] == "completed"
+
+    def test_remove_todo_keeps_the_browser_push(self, drive, race_todos):
+        race_todos()
+        assert todos_plugin.remove_todo(None, "root", "todo-0") is True
+        assert set(self._stored_todos(drive)) == {"todo-100"}
+
+    def test_add_list_keeps_the_browser_push(self, drive, race_todos):
+        race_todos()
+        listing = todos_plugin.add_list(None, "root", "Errands")
+        assert set(self._stored_todos(drive)) == {"todo-0", "todo-100"}
+        assert [entry["id"] for entry in json.loads(drive[todos_plugin.TODOS_FILE])["lists"]] == [listing["id"]]
+
+    def test_add_discussion_keeps_the_browser_push(self, drive, race_discussions):
+        race_discussions()
+        discussion = discussions_plugin.add_discussion(None, "root", "From the agent")
+        assert set(self._stored_discussions(drive)) == {make_discussion(n)["id"] for n in (1, 100)} | {discussion["id"]}
+
+    def test_modify_discussion_keeps_the_browser_push(self, drive, race_discussions):
+        race_discussions()
+        target = make_discussion(1)["id"]
+        discussions_plugin.modify_discussion(None, "root", target, {"topic": "Retitled"})
+        stored = self._stored_discussions(drive)
+        assert set(stored) == {make_discussion(n)["id"] for n in (1, 100)}
+        assert stored[target]["topic"] == "Retitled"
+
+    def test_remove_discussion_keeps_the_browser_push(self, drive, race_discussions):
+        race_discussions()
+        assert discussions_plugin.remove_discussion(None, "root", make_discussion(1)["id"]) is True
+        assert set(self._stored_discussions(drive)) == {make_discussion(100)["id"]}
+
+    def test_a_push_on_every_attempt_gives_up_and_writes_nothing_of_its_own(self, drive, race_todos):
+        race_todos(times=plugin_common.UPDATE_ATTEMPTS)
+        with pytest.raises(VersionConflict):
+            todos_plugin.add_todo(None, "root", "From the agent")
+        assert set(self._stored_todos(drive)) == {"todo-0"} | {
+            f"todo-{100 + n}" for n in range(plugin_common.UPDATE_ATTEMPTS)
+        }
+
+    def test_two_pushes_then_a_clean_attempt_succeeds(self, drive, race_todos):
+        race_todos(times=plugin_common.UPDATE_ATTEMPTS - 1)
+        todo = todos_plugin.add_todo(None, "root", "From the agent")
+        assert todo["id"] in self._stored_todos(drive)
+        assert len(self._stored_todos(drive)) == plugin_common.UPDATE_ATTEMPTS + 1
+
+    def test_a_helper_that_changes_nothing_does_not_write(self, drive, monkeypatch):
+        drive[todos_plugin.TODOS_FILE] = json.dumps({"todos": [make_todo(0)], "lists": []})
+        monkeypatch.setattr(todos_plugin, "write_todos", lambda *a, **k: pytest.fail("must not write"))
+        assert todos_plugin.remove_todo(None, "root", "missing") is False
+        assert todos_plugin.modify_todo(None, "root", "missing", {"title": "x"}) is None
+
+
+class TestEmptyDocumentIsPerUser:
+    """A user with no stored file gets a fresh empty document, never a shared one."""
+
+    @pytest.fixture
+    def per_user_drive(self, monkeypatch):
+        """A fake Drive with one set of files per user (root folder id)."""
+        drives: dict[str, dict] = {}
+
+        class PerUserTransport(FakeDriveTransport):
+            @property
+            def files(self):
+                return drives.setdefault(self.folder_id, {})
+
+        for plugin in (todos_plugin, discussions_plugin):
+            monkeypatch.setattr(plugin, "_ensure_plugin_folder", lambda t, folder_id: folder_id)
+            monkeypatch.setattr(plugin, "GoogleDriveTransport", PerUserTransport)
+        return drives
+
+    def test_a_todo_one_user_adds_does_not_reach_another(self, per_user_drive):
+        todos_plugin.add_list(None, "alice", "Alice's list")
+        todos_plugin.add_todo(None, "alice", "Alice's todo")
+        assert todos_plugin.read_todos(None, "bob") == {"todos": [], "lists": []}
+
+    def test_a_discussion_one_user_adds_does_not_reach_another(self, per_user_drive):
+        discussions_plugin.add_discussion(None, "alice", "Alice's topic")
+        assert discussions_plugin.read_discussions(None, "bob")["discussions"] == []
