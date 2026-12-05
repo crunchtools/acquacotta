@@ -320,6 +320,54 @@ test('an edit during a travel push keeps the local copy for the next push', asyn
     assert.equal(await page.evaluate(() => window.__merged), 0);
 });
 
+const heldHistory = page => page.evaluate(async () =>
+    (await Storage.getTravelHistory()).map(e => [e.id, !!e.pending]).sort());
+const chain = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => {
+    const n = from + i;
+    return { id: `h${n}`, hash: `x${n}`, prev: n === 1 ? '' : `x${n - 1}`, trip_id: 't', action: 'update', changes: [] };
+});
+
+test('a push that is not a reset adds to the held history and drops pending entries', async ({ page }) => {
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate((r, t, h) => __net.respond(r, 200, { status: 'ok', trips: [t], history: h, reset: true }), TRAVEL_SYNC, trip, chain(1, 2));
+    await fireTravelPush(page);
+    await saveTrip(page, { ...trip, room: '708' });
+    await page.evaluate((r, t, h) => __net.respond(r, 200, { status: 'ok', trips: [t], history: h, reset: false }), TRAVEL_SYNC, trip, chain(3, 3));
+    await fireTravelPush(page);
+    assert.deepEqual(await heldHistory(page), [['h1', false], ['h2', false], ['h3', false]]);
+});
+
+test('a reset replaces the held server entries', async ({ page }) => {
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate((r, t, h) => __net.respond(r, 200, { status: 'ok', trips: [t], history: h, reset: true }), TRAVEL_SYNC, trip, chain(1, 2));
+    await fireTravelPush(page);
+    await saveTrip(page, { ...trip, room: '708' });
+    await page.evaluate((r, t, h) => __net.respond(r, 200, { status: 'ok', trips: [t], history: h, reset: true }), TRAVEL_SYNC, trip, chain(8, 9));
+    await fireTravelPush(page);
+    assert.deepEqual(await heldHistory(page), [['h8', false], ['h9', false]]);
+});
+
+test('loading travel from the cloud sends the base and merges the increment', async ({ page }) => {
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate((r, t, h) => __net.respond(r, 200, { status: 'ok', trips: [t], history: h, reset: true }), TRAVEL_SYNC, trip, chain(1, 2));
+    await fireTravelPush(page);
+    const route = 'GET /api/travel/sync?base=h2';
+    await page.evaluate((r, t, h) => __net.respond(r, 200, { trips: [t], history: h, reset: false }), route, trip, chain(3, 4));
+    assert.equal(await page.evaluate(() => Storage.loadTravelFromCloud()), true);
+    assert.equal(await page.evaluate(r => __net.count(r), route), 1);
+    assert.deepEqual((await heldHistory(page)).map(e => e[0]), ['h1', 'h2', 'h3', 'h4']);
+});
+
+test('the held history trims to the newest contiguous tail', async ({ page }) => {
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate((r, t, h) => __net.respond(r, 200, { status: 'ok', trips: [t], history: h, reset: true }), TRAVEL_SYNC, trip, chain(1, 520));
+    await fireTravelPush(page);
+    const ids = (await heldHistory(page)).map(e => e[0]);
+    assert.equal(ids.length, 500);
+    assert.ok(ids.includes('h520') && ids.includes('h21') && !ids.includes('h20'));
+    assert.equal(await page.evaluate(() => Storage._travelBase()), 'h520');
+});
+
 test('a report counts days in the timezone it is given', async ({ page }) => {
     await page.emulateTimezone('Asia/Tokyo');
     const report = await page.evaluate(async () => {

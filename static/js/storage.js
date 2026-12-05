@@ -22,6 +22,7 @@
     const DISCUSSION_SYNC_DEBOUNCE_MS = 2000;
     const TRAVEL_SYNC_DEBOUNCE_MS = 2000;
     const TRAVEL_WRITER_KEY = 'acquacotta-travel-writer';
+    const TRAVEL_HISTORY_KEEP = 500;  // server entries held locally; older ones load on demand
 
     // sessionStorage handoff key the OAuth callback writes a pending login to
     const PENDING_AUTH_KEY = 'acquacotta_pending_auth';
@@ -2271,8 +2272,10 @@
         // Undo one history entry here, offline or not; the sync carries it to the
         // server, which records it in its own log. Returns { error } when the
         // entry can't be undone because something it touched changed again.
-        undoTravelEntry: async function(entryId) {
-            const entry = await getFromStore(STORES.TRAVEL_HISTORY, entryId);
+        // `fallback` is an older entry loaded on demand (getOlderTravelHistory),
+        // used when the id isn't in the store.
+        undoTravelEntry: async function(entryId, fallback = null) {
+            const entry = (await getFromStore(STORES.TRAVEL_HISTORY, entryId)) || fallback;
             if (!entry) return { error: 'That change is no longer in the history.' };
             const current = await getFromStore(STORES.TRIPS, entry.trip_id);
             if (entry.action === 'create') {
@@ -2311,10 +2314,36 @@
             });
         },
 
-        _replaceTravelHistory: async function(history) {
+        // Take in the server's history: pending entries go (the server now holds
+        // them), a reset replaces the server entries, else the payload extends them.
+        // Then trim to the newest TRAVEL_HISTORY_KEEP of the chain, so what is held
+        // stays a contiguous tail (see _travelBase).
+        _mergeTravelHistory: async function(history, reset) {
             const local = await getAllFromStore(STORES.TRAVEL_HISTORY);
-            await bulkDelete(STORES.TRAVEL_HISTORY, local.map(e => e.id));
+            const drop = local.filter(e => reset || e.pending).map(e => e.id);
+            await bulkDelete(STORES.TRAVEL_HISTORY, drop);
             await bulkPut({ [STORES.TRAVEL_HISTORY]: history || [] });
+            const server = (await getAllFromStore(STORES.TRAVEL_HISTORY)).filter(e => !e.pending && e.hash);
+            if (server.length <= TRAVEL_HISTORY_KEEP) return;
+            const byHash = new Map(server.map(e => [e.hash, e]));
+            const prevs = new Set(server.map(e => e.prev));
+            const keep = new Set();
+            let entry = server.find(candidate => !prevs.has(candidate.hash));
+            while (entry && keep.size < TRAVEL_HISTORY_KEEP) {
+                keep.add(entry.id);
+                entry = byHash.get(entry.prev);
+            }
+            await bulkDelete(STORES.TRAVEL_HISTORY, server.filter(e => !keep.has(e.id)).map(e => e.id));
+        },
+
+        // A page of entries older than `beforeId` (newest first) for the history
+        // view. Kept out of the store, which holds only a contiguous tail.
+        getOlderTravelHistory: async function(tripId, beforeId, q = '') {
+            const params = `before=${encodeURIComponent(beforeId)}&trip_id=${encodeURIComponent(tripId || '')}&q=${encodeURIComponent(q)}&limit=50`;
+            const res = await authenticatedFetch(`/api/travel/history?${params}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const payload = await res.json();
+            return { entries: payload.entries || [], more: !!payload.more };
         },
 
         _travelSyncTimer: null,
@@ -2371,7 +2400,7 @@
                     const mergedIds = new Set(merged.map(t => t.id));
                     await bulkDelete(STORES.TRIPS, trips.filter(t => !mergedIds.has(t.id)).map(t => t.id));
                     await bulkPut({ [STORES.TRIPS]: merged });
-                    await this._replaceTravelHistory(payload.history);
+                    await this._mergeTravelHistory(payload.history, payload.reset);
                     this._lastTravelSignature = this._travelSignature(merged);
                     this._travelSyncPending = false;
                     if (this._travelSignature(trips) !== this._lastTravelSignature) {
@@ -2409,7 +2438,8 @@
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
             if (this._travelSyncPending) return false;  // don't clobber an unsynced local edit
             try {
-                const res = await authenticatedFetch('/api/travel/sync');
+                const base = await this._travelBase();
+                const res = await authenticatedFetch('/api/travel/sync' + (base ? '?base=' + encodeURIComponent(base) : ''));
                 if (!res.ok) return false;
                 if (this._travelSyncPending) return false;
                 const payload = await res.json();
@@ -2421,7 +2451,7 @@
                 const remoteIds = new Set(remote.map(t => t.id));
                 await bulkDelete(STORES.TRIPS, local.filter(t => !remoteIds.has(t.id)).map(t => t.id));
                 await bulkPut({ [STORES.TRIPS]: remote });
-                await this._replaceTravelHistory(payload.history);
+                await this._mergeTravelHistory(payload.history, payload.reset);
                 this._lastTravelSignature = sig;
                 return true;
             } catch (e) {

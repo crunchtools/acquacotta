@@ -22,12 +22,14 @@ Scott keeps each trip in a spreadsheet (General Information and Itinerary tabs) 
 - The server writes it. Every write (web sync or MCP) is diffed against the stored trips and appends one entry per created, changed or deleted trip, with field-level before and after values. A created or deleted trip keeps its full record, so a delete loses nothing.
 - A client cannot remove or rewrite it: the sync payload's own history is ignored.
 - Entries are hash-chained, so a hand edit to the Drive file shows as a broken chain (travel_history reports `chain_intact`).
+- It is bounded: past 1,000 entries the oldest are folded into a checkpoint (750 kept) holding the last folded entry's hash, which the first kept entry links to, so the chain still verifies. A checkpoint that folded a broken chain stays broken. A file from before checkpoints is compacted on its first write.
+- A sync carries only the entries after the browser's newest one (or the newest 200 when that one is gone), never the whole log. The browser keeps the newest 500; the history view loads older ones a page at a time.
 - Until a sync lands, the browser shows its own pending entries. Signed out they are the whole history.
 - Any entry can be undone, in the UI or with undo_travel_change: a field or a row's field goes back, an added row is removed, a removed row returns, a reorder is reversed, a created trip is deleted and a deleted one restored. An undo is refused when something it touches changed again since, so a later edit is never silently lost. The undo is itself an entry (naming the one it reverts), so it can be undone.
 - Each trip's history is searchable by field, value or row.
 
 ## Storage
-`plugins/travel/data.json` in the user's Drive: `{"trips": [...], "history": [...]}`. IndexedDB stores `trips` and `travel_history`. Like the other plugins' data, it syncs through Google Drive only, not pCloud.
+`plugins/travel/data.json` in the user's Drive: `{"trips": [...], "history": [...], "checkpoint": {...} | null}`. IndexedDB stores `trips` and `travel_history`. Like the other plugins' data, it syncs through Google Drive only, not pCloud.
 
 ## Open
 - Family calendar: a private subscribe URL (no new OAuth scope) or writing to Google Calendar (adds the calendar.events scope). v1 ships the .ics download only.

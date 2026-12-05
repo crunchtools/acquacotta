@@ -1308,6 +1308,7 @@
                     <summary>History (<span id="travel-history-count">0</span>)</summary>
                     <input type="search" id="travel-history-search" placeholder="Search this trip's changes" oninput="renderTripHistory(travelCurrentTripId)">
                     <div id="travel-history-list"></div>
+                    <button class="secondary" id="travel-history-older" onclick="loadOlderTripHistory()" hidden>Load older changes</button>
                 </details>
                 <div class="travel-share-bar">
                     <button class="secondary" onclick="shareTrip()" title="A read-only link to this trip">Share</button>
@@ -9919,9 +9920,20 @@
             return `${escapeHtml(TRAVEL_FIELD_LABELS[first] || first)}: <del>${escapeHtml(travelValue(c.before))}</del> → ${escapeHtml(travelValue(c.after))}`;
         }
 
+        // Older entries fetched on demand for one trip and search; they stay out of the store.
+        let travelOlder = { tripId: null, q: '', entries: [], more: true };
+
         async function renderTripHistory(tripId) {
             const q = document.getElementById('travel-history-search').value.trim().toLowerCase();
-            const all = await Storage.getTravelHistory(tripId);
+            if (travelOlder.tripId !== tripId || travelOlder.q !== q) travelOlder = { tripId, q, entries: [], more: true };
+            const held = await Storage.getTravelHistory(tripId);
+            const heldIds = new Set(held.map(e => e.id));
+            const all = held.concat(travelOlder.entries.filter(e => !heldIds.has(e.id)));
+            // Something older exists (or was folded away) when the oldest held entry's prev is unheld.
+            const server = (await Storage.getTravelHistory()).filter(e => !e.pending && e.hash);
+            const hashes = new Set(server.map(e => e.hash));
+            const tail = server.find(e => e.prev && !hashes.has(e.prev));
+            document.getElementById('travel-history-older').hidden = !(authStatus?.logged_in && travelOlder.more && (tail || travelOlder.entries.length));
             const entries = q ? all.filter(e => JSON.stringify([e.trip_name, e.action, e.source, e.changes, e.snapshot]).toLowerCase().includes(q)) : all;
             document.getElementById('travel-history-count').textContent = all.length;
             // Rows named by id in an entry: the trip's current rows, else the row as
@@ -9948,8 +9960,28 @@
             }).join('') || `<div class="travel-history-entry">${q ? 'No change matches.' : 'No changes recorded yet.'}</div>`;
         }
 
+        async function loadOlderTripHistory() {
+            const tripId = travelCurrentTripId;
+            const server = (await Storage.getTravelHistory()).filter(e => !e.pending && e.hash);
+            const hashes = new Set(server.map(e => e.hash));
+            const tail = server.find(e => e.prev && !hashes.has(e.prev));
+            const oldest = travelOlder.entries.length ? travelOlder.entries[travelOlder.entries.length - 1] : tail;
+            if (!oldest) return;
+            try {
+                const q = travelOlder.q;
+                const page = await Storage.getOlderTravelHistory(tripId, oldest.id, q);
+                if (travelCurrentTripId !== tripId || travelOlder.q !== q) return;
+                travelOlder.entries = travelOlder.entries.concat(page.entries);
+                travelOlder.more = page.more;
+            } catch (e) {
+                console.error('Could not load older changes:', e);
+                alert('Could not load older changes.');
+            }
+            renderTripHistory(tripId);
+        }
+
         async function undoTravelChange(entryId) {
-            const result = await Storage.undoTravelEntry(entryId);
+            const result = await Storage.undoTravelEntry(entryId, travelOlder.entries.find(e => e.id === entryId));
             if (result.error) { alert(result.error); return; }
             if (await Storage.getTrip(travelCurrentTripId)) renderTripDetail();
             else closeTrip();
