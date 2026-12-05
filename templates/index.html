@@ -6953,6 +6953,9 @@
                 await loadTodos();
             }
         }
+        // A push that took in changes made elsewhere while this device's waited.
+        window.addEventListener('acquacotta-todos-merged', () => { if (activeView() === 'todos') loadTodos(); });
+
         function startTodoAutoRefresh() {
             if (_todoRefreshTimer) return;
             _todoRefreshTimer = setInterval(refreshTodosIfChanged, 30000);
@@ -9037,6 +9040,9 @@
         }
 
         let _discussionRefreshTimer = null;
+        // A push that took in changes made elsewhere while this device's waited.
+        window.addEventListener('acquacotta-discussions-merged', () => { if (activeView() === 'discussions') loadDiscussions(); });
+
         async function refreshDiscussionsIfChanged() {
             if (document.hidden) return;
             if (!authStatus || !authStatus.logged_in) return;
