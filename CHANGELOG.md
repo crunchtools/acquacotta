@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Signing out now removes the account's to-dos, discussions, trips, tickets, pomodoros and
+  settings from the device, not only the RT and Postiz copies. Before, the next person
+  could see and edit them, and on signing in their first to-do sync uploaded them to their
+  own account. Changes not yet saved to the cloud get one more try first; if they still
+  can't be saved (offline, say), sign-out asks before deleting them. Signing in as a
+  different account than the one whose data the device holds also clears it first: its
+  queued pomodoros and settings are pushed to its own account if they can be, and if not
+  the app asks before deleting them (Cancel stays signed in as that account). The
+  sign-in form no longer pre-fills the last account's spreadsheet.
+- A to-do edited while offline is marked as waiting to sync, as Discussions and Travel
+  edits already were, so it is pushed on reconnect rather than skipped.
+
 ## [2.40.0] - 2026-12-05
 
 ### Fixed
