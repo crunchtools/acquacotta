@@ -347,6 +347,34 @@
         return dbTransaction(storeName, 'readwrite', (store) => store.clear());
     }
 
+    // Every store but AUTH holds the signed-in account's data (or a copy of it).
+    const USER_STORES = STORE_SCHEMA.map(d => d.name).filter(name => name !== STORES.AUTH);
+
+    // The account whose data the stores hold. Kept through sign-out, so the next
+    // sign-in can tell whether it is the same person (see consumePendingAuth).
+    const OWNER_KEY = 'owner';
+
+    // Call right before each write a cloud load makes. A write already queued runs
+    // before sign-out's clear; one after it would refill the cleared stores with
+    // the account that left, so it throws instead.
+    function sameAccount(generation) {
+        if (generation !== cacheGeneration) throw new Error('signed out during the load');
+    }
+
+    // Empty every user store. Returns the stores that could not be cleared.
+    async function clearUserStores() {
+        const failed = [];
+        for (const name of USER_STORES) {
+            try {
+                await clearStore(name);
+            } catch (e) {
+                console.warn(`Could not clear ${name}:`, e);
+                failed.push(name);
+            }
+        }
+        return failed;
+    }
+
     /**
      * Load OAuth credentials from IndexedDB
      */
@@ -389,7 +417,19 @@
                 // Merge, don't replace: the Google flow hands back an identity and
                 // the pCloud flow hands back a storage token, and each must survive
                 // the other. Logout is what clears the record.
-                const existing = await getFromStore(STORES.AUTH, 'credentials') || {};
+                let existing = await getFromStore(STORES.AUTH, 'credentials') || {};
+                const email = pending.credentials.user_email;
+                const owner = await getFromStore(STORES.AUTH, OWNER_KEY);
+                const previous = (owner && owner.email) || existing.user_email;
+                if (email && previous && previous !== email) {
+                    // Another account's data is on this device: none of it, its
+                    // pCloud link included, may be shown to or pushed as this one.
+                    // Stop if it won't clear, rather than load over it.
+                    const failed = await clearUserStores();
+                    if (failed.length) throw new Error(`could not clear ${failed.join(', ')}`);
+                    existing = {};
+                }
+                if (email) await putInStore(STORES.AUTH, { key: OWNER_KEY, email });
                 await putInStore(STORES.AUTH, { ...existing, key: 'credentials', ...pending.credentials });
             }
             if (pending.settings) {
@@ -489,6 +529,7 @@
     // drops only its own cached tickets RT no longer returns, so a resolved
     // ticket leaves the active scope and arrives in the closed one.
     async function syncTickets(scope) {
+        const generation = cacheGeneration;
         try {
             // A stalled request must not leave the tab on "Loading…" forever;
             // on timeout we fall back to the cached tickets like any other error.
@@ -505,7 +546,9 @@
             const toDelete = local
                 .filter(t => global.AcquacottaUtils.rtStatusIsClosed(t.status) === closed && !remoteIds.has(t.id))
                 .map(t => t.id);
+            sameAccount(generation);
             await bulkDelete(STORES.TICKETS, toDelete);
+            sameAccount(generation);
             await bulkPut({ [STORES.TICKETS]: remote });
             return { ok: true, configured: true };
         } catch (loadErr) {
@@ -695,6 +738,7 @@
         lastSyncError = null;
         dispatchSyncStatusEvent();
 
+        const generation = cacheGeneration;
         try {
             const queue = await getAllFromStore(STORES.SYNC_QUEUE);
 
@@ -710,6 +754,7 @@
                         const pomo = await getFromStore(STORES.POMODOROS, item.record_id);
                         if (pomo) {
                             pomo.synced = true;
+                            sameAccount(generation);
                             await putInStore(STORES.POMODOROS, pomo);
                         }
                     }
@@ -717,6 +762,8 @@
                     // Remove from queue
                     await deleteFromStore(STORES.SYNC_QUEUE, item.id);
                 } catch (e) {
+                    // Signed out mid-push: the queue went with the account
+                    if (generation !== cacheGeneration) return;
                     // Update retry count
                     item.retries = (item.retries || 0) + 1;
                     if (item.retries >= MAX_SYNC_RETRIES) {
@@ -731,6 +778,7 @@
             }
 
             // Update last sync time
+            sameAccount(generation);
             await putInStore(STORES.SYNC_STATUS, {
                 key: 'last_push_sync',
                 value: new Date().toISOString()
@@ -759,6 +807,7 @@
         lastSyncError = null;
         dispatchSyncStatusEvent();
 
+        const generation = cacheGeneration;
         try {
             // Fetch pomodoros from Sheets
             const pomosRes = await authenticatedFetch('/api/sheets/pomodoros');
@@ -792,9 +841,11 @@
                 if (value) settingRecords.push({ key: field, value, synced: true });
             }
 
+            sameAccount(generation);
             await bulkPut({ [STORES.POMODOROS]: toStore, [STORES.SETTINGS]: settingRecords });
 
             // Update last sync time
+            sameAccount(generation);
             await putInStore(STORES.SYNC_STATUS, {
                 key: 'last_pull_sync',
                 value: new Date().toISOString()
@@ -976,6 +1027,7 @@
             // data counts fill in when it completes. Callers can await
             // Storage.whenInitialSyncDone() if they need the merged data.
             if (authStatus.logged_in && storedCredentials) {
+                const generation = cacheGeneration;
                 initialSyncPromise = (async () => {
                     syncInProgress = true;
                     dispatchSyncStatusEvent();
@@ -1013,6 +1065,7 @@
                                 toStore.push(pomo);
                             }
                         }
+                        sameAccount(generation);
                         await bulkPut({ [STORES.POMODOROS]: toStore });
                         if (toPush.length > 0) {
                             const batchRes = await authenticatedFetch('/api/sheets/pomodoros/batch', {
@@ -1021,6 +1074,7 @@
                             });
                             if (batchRes.ok) {
                                 for (const pomo of toPush) pomo.synced = true;
+                                sameAccount(generation);
                                 await bulkPut({ [STORES.POMODOROS]: toPush });
                             }
                         }
@@ -1037,19 +1091,23 @@
                         if (settingsRes.ok) {
                             const sheetsSettings = await settingsRes.json();
                             if (Object.keys(sheetsSettings).length > 0) {
+                                sameAccount(generation);
                                 await clearStore(STORES.SETTINGS);
                                 const settingRecords = Object.entries(sheetsSettings).map(([key, value]) => ({ key, value, synced: true }));
                                 // Re-save location fields after clearing
                                 for (const [field, value] of Object.entries(cachedLocationFields)) {
                                     if (value) settingRecords.push({ key: field, value, synced: true });
                                 }
+                                sameAccount(generation);
                                 await bulkPut({ [STORES.SETTINGS]: settingRecords });
                             }
                         }
+                        sameAccount(generation);
                         await putInStore(STORES.SYNC_STATUS, { key: 'initial_sync_done', value: true });
                     }
 
                     // Mark storage as existing
+                    sameAccount(generation);
                     await putInStore(STORES.SETTINGS, { key: 'storage_existed', value: true, synced: true });
                     } catch (e) {
                         console.error('Bidirectional sync during init failed:', e);
@@ -1158,11 +1216,47 @@
         },
 
         /**
-         * Logout - clear credentials and sync status from IndexedDB
-         * Spreadsheet_id in SETTINGS is preserved for re-login convenience
-         * @returns {Promise}
+         * The local changes not yet in the cloud: 'pomodoros', 'todos',
+         * 'discussions', 'trips'.
+         * @returns {Promise<string[]>}
          */
-        logout: async function() {
+        unsyncedChanges: async function() {
+            await updatePendingCount();
+            const kinds = [];
+            if (pendingSyncCount > 0) kinds.push('pomodoros');
+            if (this._todoSyncPending) kinds.push('todos');
+            if (this._discussionSyncPending) kinds.push('discussions');
+            if (this._travelSyncPending) kinds.push('trips');
+            return kinds;
+        },
+
+        /**
+         * Sign out and remove this account's data from the device, so the next
+         * person to use it never sees, edits or pushes it.
+         *
+         * Unsynced changes get one push first. Any still unsynced (offline, or the
+         * push failed) stop the sign-out unless `force` is set: the caller warns,
+         * then calls again with force to drop them.
+         * @param {{force?: boolean}} [options]
+         * @returns {Promise<{signedOut: boolean, unsynced: string[]}>}
+         */
+        logout: async function({ force = false } = {}) {
+            if (authStatus && authStatus.logged_in && isOnline) {
+                const flushes = [];
+                if (pendingSyncCount > 0) flushes.push(processSyncQueue());
+                for (const kind of ['todo', 'discussion', 'travel']) {
+                    if (!this[`_${kind}SyncPending`]) continue;
+                    clearTimeout(this[`_${kind}SyncTimer`]);
+                    const push = { todo: 'syncTodosToCloud', discussion: 'syncDiscussionsToCloud', travel: 'syncTravelToCloud' }[kind];
+                    flushes.push(this[push]());
+                }
+                await Promise.all(flushes);
+            }
+            const unsynced = await this.unsyncedChanges();
+            if (unsynced.length && !force) return { signedOut: false, unsynced };
+
+            // First, so a load still in flight can't write after the clear
+            cacheGeneration++;
             try {
                 await clearCredentials();
             } catch (e) {
@@ -1171,20 +1265,23 @@
                 // credentials that could resurface as "logged in" on next page load.
                 console.error('Logout: failed to clear stored credentials from IndexedDB; stale credentials may persist:', e);
             }
-            cachedSpreadsheetId = null;  // Clear cached value (will reload from SETTINGS on next init)
-            // Clear sync status so next login will re-sync from Sheet
-            await clearStore(STORES.SYNC_STATUS);
-            // Copies of RT/Postiz data belong to the account leaving
-            cacheGeneration++;
-            for (const def of STORE_SCHEMA.filter(d => d.cache)) {
-                try {
-                    await clearStore(def.name);
-                } catch (e) {
-                    console.warn(`Logout: could not clear ${def.name}:`, e);
-                }
+            for (const kind of ['todo', 'discussion', 'travel']) {
+                clearTimeout(this[`_${kind}SyncTimer`]);
+                this[`_${kind}SyncTimer`] = null;
+                this[`_${kind}SyncPending`] = false;
+                this[`_${kind}SyncFailures`] = 0;
+                this[`_last${kind[0].toUpperCase()}${kind.slice(1)}Signature`] = undefined;
             }
+            // The owner record stays: if a store won't clear, the next sign-in
+            // by someone else clears it before loading (consumePendingAuth).
+            await clearUserStores();
+            storedCredentials = null;
+            cachedSpreadsheetId = null;
+            cachedLocationFields = {};
+            initialSyncPromise = null;
             authStatus = { logged_in: false, google_configured: true };
-            dispatchSyncStatusEvent();
+            await updatePendingCount();  // dispatches sync-status
+            return { signedOut: true, unsynced };
         },
 
         /**
@@ -1932,10 +2029,12 @@
 
         _debounceTodoSync: function() {
             if (this._todoSyncTimer) clearTimeout(this._todoSyncTimer);
-            if (!authStatus || !authStatus.logged_in || !isOnline) return;
-            // Mark a local change as pending so the auto-refresh poll doesn't
-            // pull remote state and clobber an edit that hasn't synced yet.
+            if (!authStatus || !authStatus.logged_in) return;
+            // Mark a local change as pending, offline too, so the auto-refresh poll
+            // doesn't pull remote state and clobber an edit that hasn't synced yet;
+            // the 'online' handler flushes it on reconnect.
             this._todoSyncPending = true;
+            if (!isOnline) return;
             this._todoSyncTimer = setTimeout(() => this.syncTodosToCloud(), 2000);
         },
 
@@ -1995,6 +2094,7 @@
         refreshTodosFromCloudIfChanged: async function() {
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
             if (this._todoSyncPending) return false;  // don't stomp an unsynced local edit
+            const generation = cacheGeneration;
             try {
                 const res = await authenticatedFetch('/api/todos/sync');
                 if (!res.ok) return false;
@@ -2014,6 +2114,7 @@
                 for (const l of localLists) {
                     if (!remoteListIds.has(l.id)) await deleteFromStore(STORES.TODO_LISTS, l.id);
                 }
+                sameAccount(generation);
                 await bulkPut({ [STORES.TODOS]: remoteTodos, [STORES.TODO_LISTS]: remoteLists });
                 this._lastTodoSignature = sig;
                 return true;
@@ -2031,11 +2132,13 @@
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
             // The cached list is editable before this lands: don't clobber an unsynced edit
             if (this._todoSyncPending) return false;
+            const generation = cacheGeneration;
             try {
                 const res = await authenticatedFetch('/api/todos/sync');
                 if (!res.ok) return false;
                 const syncPayload = await res.json();
                 if (this._todoSyncPending) return false;  // re-check after the await
+                sameAccount(generation);
                 // The todos plugin's data (todos + their lists) commits atomically.
                 await bulkPut({
                     [STORES.TODOS]: syncPayload.todos || [],
@@ -2195,6 +2298,7 @@
         refreshDiscussionsFromCloudIfChanged: async function() {
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
             if (this._discussionSyncPending) return false;  // don't stomp an unsynced local edit
+            const generation = cacheGeneration;
             try {
                 const res = await authenticatedFetch('/api/discussions/sync');
                 if (!res.ok) return false;
@@ -2212,7 +2316,9 @@
                 if (this._discussionSyncPending) return false;
                 const remoteIds = new Set(remote.map(d => d.id));
                 const toDelete = local.filter(d => !remoteIds.has(d.id)).map(d => d.id);
+                sameAccount(generation);
                 await bulkDelete(STORES.DISCUSSIONS, toDelete);  // one transaction, not N
+                sameAccount(generation);
                 await bulkPut({ [STORES.DISCUSSIONS]: remote });
                 this._lastDiscussionSignature = sig;
                 return true;
@@ -2311,9 +2417,11 @@
             });
         },
 
-        _replaceTravelHistory: async function(history) {
+        _replaceTravelHistory: async function(history, generation) {
             const local = await getAllFromStore(STORES.TRAVEL_HISTORY);
+            sameAccount(generation);
             await bulkDelete(STORES.TRAVEL_HISTORY, local.map(e => e.id));
+            sameAccount(generation);
             await bulkPut({ [STORES.TRAVEL_HISTORY]: history || [] });
         },
 
@@ -2356,6 +2464,7 @@
         syncTravelToCloud: async function() {
             this._travelSyncTimer = null;
             if (!authStatus || !authStatus.logged_in || !isOnline) return;
+            const generation = cacheGeneration;
             try {
                 const trips = await getAllFromStore(STORES.TRIPS);
                 const res = await authenticatedFetch('/api/travel/sync', {
@@ -2369,9 +2478,11 @@
                 if (!this._travelSyncTimer) {
                     const merged = payload.trips || trips;
                     const mergedIds = new Set(merged.map(t => t.id));
+                    sameAccount(generation);
                     await bulkDelete(STORES.TRIPS, trips.filter(t => !mergedIds.has(t.id)).map(t => t.id));
+                    sameAccount(generation);
                     await bulkPut({ [STORES.TRIPS]: merged });
-                    await this._replaceTravelHistory(payload.history);
+                    await this._replaceTravelHistory(payload.history, generation);
                     this._lastTravelSignature = this._travelSignature(merged);
                     this._travelSyncPending = false;
                     if (this._travelSignature(trips) !== this._lastTravelSignature) {
@@ -2408,6 +2519,7 @@
         _loadTravelFromCloud: async function({ onlyIfChanged = false } = {}) {
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
             if (this._travelSyncPending) return false;  // don't clobber an unsynced local edit
+            const generation = cacheGeneration;
             try {
                 const res = await authenticatedFetch('/api/travel/sync');
                 if (!res.ok) return false;
@@ -2419,9 +2531,11 @@
                 const local = await getAllFromStore(STORES.TRIPS);
                 if (this._travelSyncPending) return false;
                 const remoteIds = new Set(remote.map(t => t.id));
+                sameAccount(generation);
                 await bulkDelete(STORES.TRIPS, local.filter(t => !remoteIds.has(t.id)).map(t => t.id));
+                sameAccount(generation);
                 await bulkPut({ [STORES.TRIPS]: remote });
-                await this._replaceTravelHistory(payload.history);
+                await this._replaceTravelHistory(payload.history, generation);
                 this._lastTravelSignature = sig;
                 return true;
             } catch (e) {
@@ -2437,6 +2551,7 @@
         _loadDiscussionsFromCloud: async function() {
             if (!authStatus || !authStatus.logged_in || !isOnline) return false;
             if (this._discussionSyncPending) return false;  // don't clobber an unsynced local edit
+            const generation = cacheGeneration;
             try {
                 const res = await authenticatedFetch('/api/discussions/sync');
                 if (!res.ok) return false;
@@ -2451,7 +2566,9 @@
                 if (this._discussionSyncPending) return false;
                 const remoteIds = new Set(remote.map(d => d.id));
                 const toDelete = local.filter(d => !remoteIds.has(d.id)).map(d => d.id);
+                sameAccount(generation);
                 await bulkDelete(STORES.DISCUSSIONS, toDelete);
+                sameAccount(generation);
                 await bulkPut({ [STORES.DISCUSSIONS]: remote });
                 return true;
             } catch (e) {

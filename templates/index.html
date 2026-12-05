@@ -6107,23 +6107,18 @@
             window.location.href = '/auth/pcloud?user_email=' + encodeURIComponent(authStatus.email);
         }
 
+        // Sign-out removes this account's data from the device; changes that
+        // couldn't reach the cloud are lost, so ask first.
         async function logoutFromGoogle() {
-            // Get spreadsheet ID from SETTINGS (persistent) before logout
-            const spreadsheetId = await Storage.getStoredSpreadsheetId();
-
-            await Storage.logout();
-            authStatus = { logged_in: false, google_configured: true };
-            socialPosts = [];
-            updateAuthUI();
-            await updateStorageIndicator();
-
-            // Populate spreadsheet ID input from SETTINGS (still preserved after logout)
-            if (spreadsheetId) {
-                const input = document.getElementById('login-spreadsheet-id');
-                if (input) {
-                    input.value = spreadsheetId;
-                }
+            let result = await Storage.logout();
+            if (!result.signedOut) {
+                const where = activePluginInfo ? activePluginInfo.name : 'the cloud';
+                const why = Storage.isOnline() ? 'could not be saved' : 'are waiting for a connection';
+                if (!confirm(`Your changes to ${result.unsynced.join(', ')} ${why} to ${where}.\n\nSigning out deletes them from this device. Sign out anyway?`)) return;
+                result = await Storage.logout({ force: true });
             }
+            // Start clean: nothing the last account's tabs drew survives
+            window.location.reload();
         }
 
         let activePluginInfo = null;

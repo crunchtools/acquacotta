@@ -18,6 +18,15 @@ All notable changes to this project are documented here. The format follows
   load nor pushed over newer cloud data. A new device no longer creates a "General" list
   until the cloud copy shows there is none, and a sync landing under an open to-do dialog
   keeps the list chosen in it.
+- Signing out now removes the account's to-dos, discussions, trips, tickets, pomodoros and
+  settings from the device, not only the RT and Postiz copies. Before, the next person
+  could see and edit them, and on signing in their first to-do sync uploaded them to their
+  own account. Changes not yet saved to the cloud get one more try first; if they still
+  can't be saved (offline, say), sign-out asks before deleting them. Signing in as a
+  different account than the one whose data the device holds also clears it first, and
+  the sign-in form no longer pre-fills the last account's spreadsheet.
+- A to-do edited while offline is marked as waiting to sync, as Discussions and Travel
+  edits already were, so it is pushed on reconnect rather than skipped.
 
 ## [2.39.2] - 2026-12-05
 
