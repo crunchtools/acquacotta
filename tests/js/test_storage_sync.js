@@ -591,6 +591,43 @@ test("a failed push doesn't later pass the cloud's change off as this device's",
     assert.equal(await notesHere(), 'R2');
 });
 
+test('another device writing between this push\'s read and write gets a 412, and the merge keeps both', async ({ page }) => {
+    await createTodo(page, 'shared');
+    await fireOnly(page);
+    const shared = (await page.evaluate(() => Storage.getTodos()))[0].id;
+    await page.evaluate(id => Storage.updateTodo(id, { notes: 'mine' }), shared);
+    await createTodo(page, 'made here');
+    await startHeldPush(page);
+    // The other device read the same version and writes first.
+    const theirs = await page.evaluate(() => {
+        __net.writeElsewhere('todos', doc => {
+            doc.todos.push({ id: 'other-1', title: 'made there', status: 'pending' });
+        });
+        return `v${__net.cloud.versions.todos}`;
+    });
+    await finishHeldPush(page, 200);
+    const posts = await page.evaluate(r => __net.calls.filter(c => c.route === r).slice(-2), SYNC);
+    assert.notEqual(posts[0].headers['X-Acquacotta-Version'], theirs, 'the first push named the version it read');
+    assert.equal(posts[1].headers['X-Acquacotta-Version'], theirs, 'the stale push is refused and the merge pushed again');
+    assert.deepEqual(await cloudTitles(page), ['made here', 'made there', 'shared']);
+    assert.equal(await page.evaluate(() => __net.cloud.todos.todos.find(t => t.title === 'shared').notes), 'mine');
+    assert.deepEqual((await todoTitles(page)).sort(), ['made here', 'made there', 'shared']);
+    assert.equal((await state(page)).pending, false);
+    assert.ok(posts.every(p => !('If-Match' in p.headers)), 'the proxies rewrite ETags; If-Match is never sent');
+});
+
+test('a push refused every time gives up after a few tries and stays pending for the retry', async ({ page }) => {
+    await createTodo(page, 'write tests');
+    await page.evaluate(r => __net.respond(r, 412, { error: 'changed elsewhere' }), SYNC);
+    const before = await page.evaluate(r => __net.count(r), SYNC);
+    await fireOnly(page);
+    assert.equal(await page.evaluate(r => __net.count(r), SYNC) - before, 3);
+    const s = await state(page);
+    assert.equal(s.pending, true);
+    assert.equal(s.failures, 1);
+    assert.equal(s.timers.length, 1);
+});
+
 test('an empty cloud copy against a synced base deletes nothing, and the push restores it', async ({ page }) => {
     await createTodo(page, 'kept');
     await fireOnly(page);
