@@ -73,7 +73,9 @@ async function openPage(browser, baseUrl, cfg) {
 
     const cdnStub = fs.readFileSync(path.join(HARNESS, 'cdn_stub.js'), 'utf8');
     // cfg.stallApi: /api/* requests never answer; `stalled` lists their paths.
+    // The service worker would fetch them itself, out of this page's sight.
     const stalled = [];
+    if (cfg.stallApi) await page.setBypassServiceWorker(true);
     await page.setRequestInterception(true);
     page.on('request', req => {
         const url = new URL(req.url());

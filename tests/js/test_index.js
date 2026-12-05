@@ -9,9 +9,9 @@ const {
     run, navOrder, listOrder, savedTabOrders, focusedTab, activeView, labels, panelHome, panelHidden,
 } = require('./index_harness/harness');
 
-// The extension plugins the harness serves, with the named ones turned off.
-const PLUGINS_WITH = off => ['todos', 'discussions', 'travel', 'rt'].map(id => ({
-    id, name: id, plugin_type: 'extension', has_tab: true, tab_id: id, active: !off[id],
+// Extension plugins as /api/plugins lists them, the named ones turned off.
+const PLUGINS_WITH = (...off) => ['todos', 'discussions', 'travel', 'rt'].map(id => ({
+    id, name: id, plugin_type: 'extension', has_tab: true, tab_id: id, active: !off.includes(id),
 }));
 
 const DEFAULT_ORDER = ['timer', 'reports', 'history', 'todos', 'discussions', 'travel', 'rt', 'social', 'settings'];
@@ -1165,6 +1165,10 @@ const CACHED = {
     trips: [{ id: 'trip1', name: 'Cached trip', start_date: '2099-01-10', end_date: '2099-01-12' }],
     tickets: [{ id: '7', subject: 'Cached ticket', queue: 'General', status: 'open' }],
 };
+const waitFor = async (cond, message) => {
+    for (let i = 0; i < 100 && !cond(); i++) await new Promise(r => setTimeout(r, 50));
+    assert.ok(cond(), message);
+};
 const viewShows = (page, view, text) => page.waitForFunction((v, t) =>
     document.getElementById(`${v}-view`).textContent.includes(t), {}, view, text);
 
@@ -1176,7 +1180,7 @@ test('with the network stalled, a reload paints every plugin tab from the cache'
     await viewShows(page, 'todos', 'Cached to-do');
     await viewShows(page, 'discussions', 'Cached discussion');
     await viewShows(page, 'rt', 'Cached ticket');
-    assert.ok(stalled.includes('/api/auth/status'), 'auth was asked and has not answered');
+    await waitFor(() => stalled.includes('/api/auth/status'), 'auth was asked and has not answered');
     assert.equal(await page.evaluate(() => authStatus.logged_in), false, 'still waiting on auth');
 });
 
@@ -1185,8 +1189,8 @@ test("last session's plugin list sets the tabs at once; a plugin turned off serv
     stallApi: false,
     path: '/#rt',
     // Last session: Discussions off. Now the server has turned RT off too.
-    cache: { ui_state: { plugin_list: PLUGINS_WITH({ discussions: false }) } },
-    plugins: { plugins: PLUGINS_WITH({ rt: false }) },
+    cache: { ui_state: { plugin_list: PLUGINS_WITH('discussions') } },
+    plugins: { plugins: PLUGINS_WITH('rt') },
 }, async ({ page }) => {
     await viewShows(page, 'rt', 'Cached ticket');
     assert.equal(await page.$eval('#tab-discussions', t => t.style.display), 'none', 'hidden before the network');
@@ -1197,7 +1201,7 @@ test("last session's plugin list sets the tabs at once; a plugin turned off serv
     await page.waitForFunction(() => document.getElementById('tab-rt').style.display === 'none');
     assert.equal(await activeView(page), 'timer-view', 'the cached tab gave way');
     assert.equal(await page.$eval('#tab-discussions', t => t.style.display), '');
-    assert.deepEqual(await page.evaluate(() => window.__cache.ui_state.plugin_list), PLUGINS_WITH({ rt: false }),
+    assert.deepEqual(await page.evaluate(() => window.__cache.ui_state.plugin_list), PLUGINS_WITH('rt'),
         'the answer is kept for the next reload');
 });
 
