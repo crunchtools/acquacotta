@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- To-do, Discussions and Travel edits made offline survive the phone closing the app.
+  Which edits are still unpushed is now kept on the device, not only in the open page,
+  so after a reload the first cloud load no longer overwrites or deletes them, they push
+  as soon as the app is online again, and sign-out still sees them. A To-do or
+  Discussions push now merges with changes made elsewhere since this device last synced
+  (an agent's over MCP, another device's) instead of replacing them.
+
 ## [2.40.0] - 2026-12-05
 
 ### Fixed
