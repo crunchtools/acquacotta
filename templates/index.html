@@ -6741,8 +6741,9 @@
 
         PLUGIN_TABS.todos = {
             // An empty cache waits for the cloud: loadTodos would seed a "General"
-            // list that the cloud copy then has to fight.
-            paint: async () => { if ((await Storage.getTodoLists()).length) await loadTodos(); },
+            // list that the cloud copy then has to fight. The type dropdowns ask
+            // the network, so they refresh in sync() instead.
+            paint: async () => { if ((await Storage.getTodoLists()).length) await loadTodos({ refreshTypes: false }); },
             sync: async () => {
                 if (authStatus.logged_in) await Storage.loadTodosFromCloud();
                 await loadTodos();
@@ -6752,7 +6753,7 @@
             },
         };
 
-        async function loadTodos() {
+        async function loadTodos({ refreshTypes = true } = {}) {
             const lists = await Storage.getTodoLists();
             const todos = await Storage.getTodos();
 
@@ -6840,8 +6841,8 @@
             const editListSelect = document.getElementById('todo-edit-list');
             editListSelect.innerHTML = lists.map(l => `<option value="${l.id}">${escTodo(l.name)}</option>`).join('');
 
-            // Refresh type dropdowns so todo items are current
-            await populateTypeDropdowns();
+            // Refresh type dropdowns so todo items are current (asks /api/plugins)
+            if (refreshTypes) await populateTypeDropdowns();
         }
 
         async function buildPomodoroTimeMap() {
