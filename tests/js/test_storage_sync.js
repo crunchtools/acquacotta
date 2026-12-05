@@ -541,6 +541,43 @@ test('an empty cloud copy against a synced base deletes nothing, and the push re
     assert.deepEqual((await todoTitles(page)).sort(), ['kept', 'new']);
 });
 
+// An edit between _beforeWrite and its debounce has no timer yet: a push that
+// answers then must not clear the flag the edit just persisted.
+const persistedPending = (page, kind) => page.evaluate(k => new Promise((resolve, reject) => {
+    const open = indexedDB.open('acquacotta');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+        const get = open.result.transaction('sync_status').objectStore('sync_status').get(`pending_${k}`);
+        get.onsuccess = () => { open.result.close(); resolve(!!get.result); };
+    };
+}), kind);
+
+test('a to-do push answering mid-edit keeps the edit pending, in memory and on the device', async ({ page }) => {
+    await createTodo(page, 'first');
+    await startHeldPush(page);
+    await page.evaluate(() => Storage._beforeWrite('todo'));
+    await finishHeldPush(page, 200);
+    assert.equal(await page.evaluate(() => Storage._todoSyncPending), true);
+    assert.equal(await persistedPending(page, 'todo'), true);
+});
+
+test('a travel push answering mid-edit neither clears the flag nor writes over the edit', async ({ page }) => {
+    const trip = await saveTrip(page, { name: 'London' });
+    await page.evaluate(r => __net.hold(r), TRAVEL_SYNC);
+    const timers = await page.evaluate(() => __timers.list());
+    await page.evaluate(id => { window.__push = __timers.fire(id); }, timers[0].id);
+    await page.waitForFunction(r => __net.heldCount(r) === 1, {}, TRAVEL_SYNC);
+    await page.evaluate(() => Storage._beforeWrite('travel'));
+    await page.evaluate((r, t) => {
+        __net.respond(r, 200, { status: 'ok', trips: [{ ...t, room: 'from server' }], history: [] });
+        __net.release(r);
+        return window.__push;
+    }, TRAVEL_SYNC, trip);
+    assert.equal(await page.evaluate(() => Storage._travelSyncPending), true);
+    assert.equal(await persistedPending(page, 'travel'), true);
+    assert.equal(await page.evaluate(id => Storage.getTrip(id).then(t => t.room), trip.id), undefined, 'the local copy stands');
+});
+
 const HISTORY = 'GET /api/rt/ticket/7/history';
 const contents = history => (history || []).map(t => t.content);
 

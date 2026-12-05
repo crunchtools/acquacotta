@@ -2231,8 +2231,8 @@
 
         // Push a whole document (Todos, Discussions) without clobbering a newer
         // cloud copy: fetch it, merge it with this device's (mergeById), take the
-        // cloud's side into the local store, then push the merge. Returns the
-        // pushed document, or null when an edit landed during the merge (its own
+        // cloud's side into the local store, then push the merge. Returns
+        // { doc, settled }, or null when an edit landed during the merge (its own
         // push carries it). Throws when the push failed.
         _pushDocument: async function(kind) {
             const { route, stores, merged } = DOCUMENTS[kind];
@@ -2272,7 +2272,8 @@
             sameAccount(generation);
             await this._saveBase(kind, doc);
             if (deltas.length) window.dispatchEvent(new CustomEvent(merged));
-            return doc;
+            // Settled: no edit begun since the push started, written or not
+            return { doc, settled: writes === this._writes[kind] };
         },
 
         // Run a plugin's cloud load and settle its first-load gate, however it ends.
@@ -2326,14 +2327,15 @@
             this._todoSyncTimer = null;
             if (!authStatus || !authStatus.logged_in || !isOnline) return;
             try {
-                const doc = await this._pushDocument('todo');
-                if (!doc) return;
+                const pushed = await this._pushDocument('todo');
+                if (!pushed) return;
+                const { doc, settled } = pushed;
                 // Remote now matches what we just wrote — record the signature so the
                 // next auto-refresh poll recognizes our own change and skips a redraw.
                 this._lastTodoSignature = this._todoSignature(doc.todos, doc.lists);
                 // An edit made while this push was in flight has its own timer and
                 // stays pending; only a push with nothing queued behind it clears.
-                if (!this._todoSyncTimer) await this._setPending('todo', false);
+                if (!this._todoSyncTimer && settled) await this._setPending('todo', false);
                 this._todoSyncFailures = 0;
             } catch (e) {
                 // Stay pending and retry: clearing the flag here would let the next
@@ -2549,10 +2551,11 @@
             this._discussionSyncTimer = null;
             if (!authStatus || !authStatus.logged_in || !isOnline) return;
             try {
-                const doc = await this._pushDocument('discussion');
-                if (!doc) return;
+                const pushed = await this._pushDocument('discussion');
+                if (!pushed) return;
+                const { doc, settled } = pushed;
                 this._lastDiscussionSignature = this._discussionSignature(doc.discussions);
-                if (!this._discussionSyncTimer) await this._setPending('discussion', false);
+                if (!this._discussionSyncTimer && settled) await this._setPending('discussion', false);
                 this._discussionSyncFailures = 0;
             } catch (e) {
                 this._discussionSyncFailures = (this._discussionSyncFailures || 0) + 1;
@@ -2779,6 +2782,7 @@
             this._travelSyncTimer = null;
             if (!authStatus || !authStatus.logged_in || !isOnline) return;
             const generation = cacheGeneration;
+            const writes = this._writes.travel;
             try {
                 const trips = await getAllFromStore(STORES.TRIPS);
                 const res = await authenticatedFetch('/api/travel/sync', {
@@ -2787,18 +2791,21 @@
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const payload = await res.json();
-                // An edit made while this was in flight keeps the local copy (and its
-                // pending entries) until the next sync, which carries it.
-                if (!this._travelSyncTimer) {
+                // An edit made while this was in flight (begun, if not yet written or
+                // queued) keeps the local copy and its pending entries until the next
+                // sync, which carries it.
+                if (!this._travelSyncTimer && writes === this._writes.travel) {
                     const merged = payload.trips || trips;
                     const mergedIds = new Set(merged.map(t => t.id));
                     sameAccount(generation);
-                    await bulkDelete(STORES.TRIPS, trips.filter(t => !mergedIds.has(t.id)).map(t => t.id));
-                    sameAccount(generation);
-                    await bulkPut({ [STORES.TRIPS]: merged });
+                    // Same tick as the check, so an edit's own write lands after these
+                    await Promise.all([
+                        bulkDelete(STORES.TRIPS, trips.filter(t => !mergedIds.has(t.id)).map(t => t.id)),
+                        bulkPut({ [STORES.TRIPS]: merged }),
+                    ]);
                     await this._mergeTravelHistory(payload.history, payload.reset, generation);
                     this._lastTravelSignature = this._travelSignature(merged);
-                    await this._setPending('travel', false);
+                    if (writes === this._writes.travel) await this._setPending('travel', false);
                     if (this._travelSignature(trips) !== this._lastTravelSignature) {
                         window.dispatchEvent(new CustomEvent('acquacotta-travel-merged'));
                     }
