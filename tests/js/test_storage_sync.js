@@ -509,6 +509,27 @@ test('an edit made while a push reads the cloud copy is kept and goes in the nex
     assert.deepEqual((await todoTitles(page)).sort(), ['added by an agent', 'first', 'second']);
 });
 
+test("a failed push doesn't later pass the cloud's change off as this device's", async ({ page }) => {
+    await createTodo(page, 'shared');
+    await fireOnly(page);
+    // Another device edits it (R1) while this one edits something else.
+    await page.evaluate(() => { __net.cloud.todos.todos[0].notes = 'R1'; });
+    await createTodo(page, 'mine');
+    await page.evaluate(r => __net.respond(r, 500, { error: 'boom' }), SYNC);
+    await fireOnly(page);
+    const notesHere = async () => (await page.evaluate(() => Storage.getTodos())).find(t => t.title === 'shared').notes;
+    assert.equal(await notesHere(), 'R1', 'the cloud side is taken in before the push');
+    // The other device edits again (R2); the retry goes through.
+    await page.evaluate(r => {
+        __net.cloud.todos.todos[0].notes = 'R2';
+        __net.respond(r, 200, { status: 'ok' });
+    }, SYNC);
+    await fireOnly(page);
+    const body = await page.evaluate(r => __net.calls.filter(c => c.route === r).pop().body, SYNC);
+    assert.equal(body.todos.find(t => t.title === 'shared').notes, 'R2');
+    assert.equal(await notesHere(), 'R2');
+});
+
 const HISTORY = 'GET /api/rt/ticket/7/history';
 const contents = history => (history || []).map(t => t.content);
 

@@ -462,23 +462,30 @@
     // the cloud's; a delete on either side holds unless the other side changed
     // the record. With no base nothing can be told deleted: both sides are kept,
     // this device's copy winning a clash.
+    // Also returns the base to hold once the cloud's side is written locally:
+    // the cloud's copy of every record this device didn't change, so a push
+    // that then fails can't later pass the cloud's change off as this device's.
     function mergeById(local, cloud, base) {
         const mine = new Map(local.map(r => [r.id, r]));
         const theirs = new Map(cloud.map(r => [r.id, r]));
         const was = base ? new Map(base.map(r => [r.id, r])) : null;
         const merged = [];
+        const seen = [];
         for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
             const l = mine.get(id), c = theirs.get(id);
             if (!was) {
                 merged.push(l || c);
+                if (c && (!l || canonical(l) === canonical(c))) seen.push(c);
                 continue;
             }
             const b = was.get(id);
             const localChanged = canonical(l) !== canonical(b);
             if (l && localChanged) merged.push(l);
             else if (c && (!localChanged || canonical(c) !== canonical(b))) merged.push(c);
+            const kept = localChanged ? b : c;
+            if (kept) seen.push(kept);
         }
-        return merged;
+        return { merged, seen };
     }
 
     /**
@@ -2236,10 +2243,11 @@
             const cloud = await res.json();
             const base = await getFromStore(STORES.SYNC_STATUS, `base_${kind}`);
             const doc = {};
+            const seen = {};
             const deltas = [];
             for (const [field, store] of Object.entries(stores)) {
                 const local = await getAllFromStore(store);
-                doc[field] = mergeById(local, cloud[field] || [], base && base.value[field]);
+                ({ merged: doc[field], seen: seen[field] } = mergeById(local, cloud[field] || [], base && base.value[field]));
                 const byId = new Map(local.map(r => [r.id, canonical(r)]));
                 const ids = new Set(doc[field].map(r => r.id));
                 const puts = doc[field].filter(r => byId.get(r.id) !== canonical(r));
@@ -2249,7 +2257,8 @@
             if (writes !== this._writes[kind]) return null;
             sameAccount(generation);
             // Same tick as the check, so an edit's own write lands after these
-            await Promise.all(deltas.flatMap(([store, puts, drops]) => [bulkDelete(store, drops), bulkPut({ [store]: puts })]));
+            await Promise.all([this._saveBase(kind, seen),
+                ...deltas.flatMap(([store, puts, drops]) => [bulkDelete(store, drops), bulkPut({ [store]: puts })])]);
             const pushed = await authenticatedFetch(route, { method: 'POST', body: JSON.stringify(doc) });
             if (!pushed.ok) throw new Error(`HTTP ${pushed.status}`);
             sameAccount(generation);
