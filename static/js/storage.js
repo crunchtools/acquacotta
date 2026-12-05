@@ -1392,14 +1392,8 @@
         logout: async function({ force = false } = {}) {
             // Forced, the unsynced changes are being dropped: don't wait on a push
             if (!force && authStatus && authStatus.logged_in && isOnline) {
-                const flushes = [];
+                const flushes = [this._flushPending()];
                 if (pendingSyncCount > 0) flushes.push(processSyncQueue());
-                for (const kind of ['todo', 'discussion', 'travel']) {
-                    if (!this[`_${kind}SyncPending`]) continue;
-                    clearTimeout(this[`_${kind}SyncTimer`]);
-                    const push = { todo: 'syncTodosToCloud', discussion: 'syncDiscussionsToCloud', travel: 'syncTravelToCloud' }[kind];
-                    flushes.push(this[push]());
-                }
                 await Promise.all(flushes);
             }
             const unsynced = await this.unsyncedChanges();
@@ -1417,7 +1411,7 @@
                 // credentials that could resurface as "logged in" on next page load.
                 console.error('Logout: failed to clear stored credentials from IndexedDB; stale credentials may persist:', e);
             }
-            for (const kind of ['todo', 'discussion', 'travel']) {
+            for (const kind of SYNCED_KINDS) {
                 clearTimeout(this[`_${kind}SyncTimer`]);
                 this[`_${kind}SyncTimer`] = null;
                 this[`_${kind}SyncPending`] = false;
@@ -2189,15 +2183,18 @@
             }
         },
 
-        // Push every plugin's unpushed edits: at start-up and on reconnect. Its
-        // loads skip while it is pending, so the push lands before any pull.
+        // Push every plugin's unpushed edits: at start-up, on reconnect and before
+        // sign-out. Its loads skip while it is pending, so the push lands before
+        // any pull. Resolves when every push has answered.
         _flushPending: function() {
             const push = { todo: 'syncTodosToCloud', discussion: 'syncDiscussionsToCloud', travel: 'syncTravelToCloud' };
+            const pushes = [];
             for (const kind of SYNCED_KINDS) {
                 if (!this[`_${kind}SyncPending`]) continue;
                 clearTimeout(this[`_${kind}SyncTimer`]);
-                this[push[kind]]();
+                pushes.push(this[push[kind]]());
             }
+            return Promise.all(pushes);
         },
 
         // The cloud copy a full-replace document was last synced with (mergeById's base).
@@ -2214,6 +2211,7 @@
         // push carries it). Throws when the push failed.
         _pushDocument: async function(kind) {
             const { route, stores, merged } = DOCUMENTS[kind];
+            const generation = cacheGeneration;
             const writes = this._writes[kind];
             const res = await authenticatedFetch(route);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -2231,10 +2229,12 @@
                 if (puts.length || drops.length) deltas.push([store, puts, drops]);
             }
             if (writes !== this._writes[kind]) return null;
+            sameAccount(generation);
             // Same tick as the check, so an edit's own write lands after these
             await Promise.all(deltas.flatMap(([store, puts, drops]) => [bulkDelete(store, drops), bulkPut({ [store]: puts })]));
             const pushed = await authenticatedFetch(route, { method: 'POST', body: JSON.stringify(doc) });
             if (!pushed.ok) throw new Error(`HTTP ${pushed.status}`);
+            sameAccount(generation);
             await this._saveBase(kind, doc);
             if (deltas.length) window.dispatchEvent(new CustomEvent(merged));
             return doc;
@@ -2364,6 +2364,7 @@
                 }
                 sameAccount(generation);
                 await bulkPut({ [STORES.TODOS]: remoteTodos, [STORES.TODO_LISTS]: remoteLists });
+                sameAccount(generation);
                 await this._saveBase('todo', payload);
                 this._lastTodoSignature = sig;
                 return true;
@@ -2393,6 +2394,7 @@
                     [STORES.TODOS]: syncPayload.todos || [],
                     [STORES.TODO_LISTS]: syncPayload.lists || [],
                 });
+                sameAccount(generation);
                 await this._saveBase('todo', syncPayload);
                 return true;
             } catch (e) {
@@ -2566,6 +2568,7 @@
                 await bulkDelete(STORES.DISCUSSIONS, toDelete);  // one transaction, not N
                 sameAccount(generation);
                 await bulkPut({ [STORES.DISCUSSIONS]: remote });
+                sameAccount(generation);
                 await this._saveBase('discussion', payload);
                 this._lastDiscussionSignature = sig;
                 return true;
@@ -2847,6 +2850,7 @@
                 await bulkDelete(STORES.DISCUSSIONS, toDelete);
                 sameAccount(generation);
                 await bulkPut({ [STORES.DISCUSSIONS]: remote });
+                sameAccount(generation);
                 await this._saveBase('discussion', payload);
                 return true;
             } catch (e) {

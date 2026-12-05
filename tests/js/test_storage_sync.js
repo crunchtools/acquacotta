@@ -397,7 +397,6 @@ async function reload(page, { offline = false, before = null } = {}) {
     if (before) await page.evaluate(before);
     await signIn(page);
 }
-const goOffline = page => page.evaluate(() => window.dispatchEvent(new Event('offline')));
 const goOnline = page => page.evaluate(() => window.dispatchEvent(new Event('online')));
 const pushed = (page, kind) => page.waitForFunction(k => !Storage[`_${k}SyncPending`], {}, kind);
 const cloudTitles = page => page.evaluate(() => __net.cloud.todos.todos.map(t => t.title).sort());
@@ -644,6 +643,8 @@ test("sign-out A then sign-in B: none of A's data is shown or pushed", async ({ 
     assert.equal(await page.evaluate(() => Storage.getStoredSpreadsheetId()), null, 'no sheet id to pre-fill');
 
     const before = await page.evaluate(() => __net.calls.length);
+    // B's cloud is B's own: the stub keeps one, which holds A's pushes
+    await page.evaluate(() => { __net.cloud.todos = { todos: [], lists: [] }; __net.cloud.discussions = { discussions: [] }; });
     await signInAs(page, 'b@example.com');
     await page.evaluate(() => Storage.loadTodosFromCloud());
     assert.deepEqual(await everything(page), NOTHING, 'B sees nothing of A');
@@ -705,6 +706,22 @@ test('offline, sign-out keeps unsynced edits until told to drop them', async ({ 
         { signedOut: true, unsynced: ['todos', 'discussions'] });
     assert.deepEqual(await todoTitles(page), []);
     assert.equal(await page.evaluate(() => Storage._todoSyncPending), false);
+});
+
+test('after an offline reload, sign-out still sees the unpushed edits and asks first', async ({ page }) => {
+    await goOffline(page);
+    await createTodo(page, 'offline edit');
+    await page.evaluate(() => Storage.createDiscussion({ topic: 'offline topic' }));
+    await saveTrip(page, { name: 'Lisbon' });
+    await reload(page, { offline: true });
+    const refused = await page.evaluate(() => Storage.logout());
+    assert.deepEqual(refused, { signedOut: false, unsynced: ['todos', 'discussions', 'trips'] });
+    assert.deepEqual(await todoTitles(page), ['offline edit'], 'nothing cleared yet');
+
+    // Dropped on purpose: the next page starts with nothing pending
+    await page.evaluate(() => Storage.logout({ force: true }));
+    await reload(page, { offline: true });
+    assert.deepEqual(await page.evaluate(() => Storage.unsyncedChanges()), []);
 });
 
 test('a failed push at sign-out is reported, not dropped', async ({ page }) => {
