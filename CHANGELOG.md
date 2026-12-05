@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Travel: the Share button and the link it makes sit at the bottom of a trip, above Delete
+  trip, instead of under the trip name. Sharing is done once, so it no longer takes the top
+  of the page; the Shared chip in the header still opens it and scrolls down to it.
+
 ## [2.39.0] - 2026-12-04
 
 ### Added

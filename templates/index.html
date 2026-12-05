@@ -392,7 +392,6 @@
         .travel-trip-head h3 { margin: 0; }
         .travel-trip-title { flex: 1; min-width: 0; }
         .travel-trip-head .travel-sub { color: var(--text-secondary); font-size: 0.875rem; }
-        .travel-trip-head .travel-head-actions { display: flex; gap: 0.5rem; }
         .travel-section-head { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.5rem; flex-wrap: wrap; }
         .travel-section-head h3 { margin: 0; font-size: 1rem; }
         .travel-section-head .travel-section-actions { margin-left: auto; display: flex; gap: 0.5rem; }
@@ -499,6 +498,7 @@
         .travel-history-entry ul { margin: 0.25rem 0 0 1rem; padding: 0; }
         .travel-history-entry del { color: var(--text-secondary); }
         .travel-history-entry button { font-size: 0.75rem; padding: 0.2rem 0.6rem; }
+        .travel-share-bar { margin-top: 1.5rem; }
         .travel-danger { margin-top: 1.5rem; }
         /* The trip's name, dates and destination edit in place like the cells. */
         .travel-head-edit { position: relative; display: inline-block; min-width: 4rem; border-radius: 4px; cursor: text; }
@@ -509,7 +509,7 @@
         .travel-editor.side input + input { box-shadow: inset 1px 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
         .travel-head-chips { display: inline-flex; gap: 0.35rem; align-items: center; margin-left: 0.35rem; vertical-align: middle; }
         .travel-head-chips button.ev { border: none; cursor: pointer; font-family: inherit; width: auto; }
-        .travel-share { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: -0.25rem 0 0.75rem;
+        .travel-share { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem;
             padding: 0.6rem 0.75rem; background: var(--bg-secondary); border-radius: 8px; font-size: 0.85rem; }
         .travel-share input { flex: 1 1 14rem; min-width: 0; font-size: 0.8rem; }
         .travel-share .travel-sub { flex-basis: 100%; }
@@ -1295,11 +1295,7 @@
                         <h3 id="travel-trip-name"></h3>
                         <div class="travel-sub" id="travel-trip-sub"></div>
                     </div>
-                    <div class="travel-head-actions">
-                        <button class="secondary" onclick="shareTrip()" title="A read-only link to this trip">Share</button>
-                    </div>
                 </div>
-                <div class="travel-share" id="travel-share" hidden></div>
                 <div class="travel-facts" id="travel-trip-facts"></div>
                 <div class="travel-section-head">
                     <h3>Itinerary</h3>
@@ -1313,6 +1309,10 @@
                     <input type="search" id="travel-history-search" placeholder="Search this trip's changes" oninput="renderTripHistory(travelCurrentTripId)">
                     <div id="travel-history-list"></div>
                 </details>
+                <div class="travel-share-bar">
+                    <button class="secondary" onclick="shareTrip()" title="A read-only link to this trip">Share</button>
+                </div>
+                <div class="travel-share" id="travel-share" hidden></div>
                 <div class="travel-danger">
                     <button class="secondary" onclick="deleteTripConfirm()">Delete trip</button>
                 </div>
@@ -9293,6 +9293,7 @@
             const t = await Storage.getTrip(travelCurrentTripId);
             if (!t) return;
             say('Making a link…');
+            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             try {
                 if (!t.share_id) {
                     await Storage.saveTrip({ ...t, share_id: travelShareId() });
