@@ -772,6 +772,31 @@ test("another account's sign-in pushes the last one's queue with its credentials
     assert.deepEqual(await pomodoroNames(page), []);
 });
 
+test("after an offline reload, another account's sign-in waits on the last one's unpushed edits", async ({ page }) => {
+    await goOffline(page);
+    await saveTrip(page, { name: 'Lisbon' });
+    await createTodo(page, 'A todo');
+    await reload(page, { offline: true });
+    await signInAs(page, 'b@example.com');
+    assert.deepEqual(await page.evaluate(() => Storage.getAccountSwitch()),
+        { from: 'test@example.com', to: 'b@example.com', unsynced: ['todos', 'trips'] });
+    assert.deepEqual(await todoTitles(page), ['A todo'], 'nothing cleared before the answer');
+});
+
+test("another account's sign-in pushes the last one's unpushed edits as it, then clears", async ({ page }) => {
+    await createTodo(page, 'A todo');
+    const before = await page.evaluate(() => __net.calls.length);
+    await signInAs(page, 'b@example.com');
+    const pushes = await page.evaluate((n, r) => __net.calls.slice(n).filter(c => c.route === r), before, SYNC);
+    assert.equal(pushes.length, 1);
+    assert.equal(pushes[0].body._credentials.user_email, 'test@example.com', 'pushed as A');
+    assert.deepEqual(pushes[0].body.todos.map(t => t.title), ['A todo']);
+    assert.equal(await page.evaluate(() => Storage.getAccountSwitch()), null);
+    assert.deepEqual(await todoTitles(page), []);
+    assert.deepEqual(await page.evaluate(() => Storage.unsyncedChanges()), [], "A's flags don't follow B");
+    assert.deepEqual(await page.evaluate(() => __timers.list()), [], 'no retry left to run as B');
+});
+
 test("another account's sign-in waits for an answer when the last one's queue won't push", async ({ page }) => {
     await queueAsA(page);
     await signInAs(page, 'b@example.com');

@@ -393,6 +393,16 @@
         return [...new Set(queue.map(item => item.store))];
     }
 
+    // The plugins whose edits a page left unpushed, as unsyncedChanges names them.
+    const PENDING_NAMES = { todo: 'todos', discussion: 'discussions', travel: 'trips' };
+    async function pendingKinds() {
+        const kinds = [];
+        for (const [kind, name] of Object.entries(PENDING_NAMES)) {
+            if (await getFromStore(STORES.SYNC_STATUS, `pending_${kind}`)) kinds.push(name);
+        }
+        return kinds;
+    }
+
     // Push the sync queue with an account's stored credentials, before another
     // account's sign-in clears it. Its credentials may have lapsed: whatever
     // doesn't go stays queued, for the caller to report. Only consumePendingAuth
@@ -406,9 +416,18 @@
         authStatus = { logged_in: true };
         try {
             await processSyncQueue();
+            // Its unpushed to-dos, discussions and trips, from the page that left them
+            await Storage._restorePending();
+            await Storage._flushPending();
         } catch (e) {
             console.warn('Could not push the last account\'s queued changes:', e);
         } finally {
+            // A failed push must not retry later as the next account
+            for (const kind of SYNCED_KINDS) {
+                clearTimeout(Storage[`_${kind}SyncTimer`]);
+                Storage[`_${kind}SyncTimer`] = null;
+                Storage[`_${kind}SyncPending`] = false;
+            }
             ({ storedCredentials, cachedLocationFields, authStatus } = saved);
         }
     }
@@ -517,7 +536,7 @@
                     if (!confirmed) {
                         const theirs = existing.user_email && sameEmail(existing.user_email, previous) ? existing : null;
                         await flushQueueAs(theirs);
-                        const unsynced = await queuedKinds();
+                        const unsynced = [...await queuedKinds(), ...await pendingKinds()];
                         if (unsynced.length) {
                             accountSwitch = { from: previous, to: email, unsynced };
                             return;
@@ -1341,8 +1360,7 @@
             await updatePendingCount();
             const kinds = await queuedKinds();
             // An edit held for its tab's first load hasn't even been written yet
-            const names = { todo: 'todos', discussion: 'discussions', travel: 'trips' };
-            for (const [kind, name] of Object.entries(names)) {
+            for (const [kind, name] of Object.entries(PENDING_NAMES)) {
                 if (this[`_${kind}SyncPending`] || heldEdits[kind] > 0) kinds.push(name);
             }
             return kinds;
