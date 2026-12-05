@@ -593,6 +593,28 @@ test('a travel push answering mid-edit neither clears the flag nor writes over t
     assert.equal(await page.evaluate(id => Storage.getTrip(id).then(t => t.room), trip.id), undefined, 'the local copy stands');
 });
 
+test('with no base yet, a to-do deleted offline stays deleted', async ({ page }) => {
+    // As left by a version that kept no base: the to-dos and the cloud agree.
+    const todos = [{ id: 't1', title: 'keep', status: 'pending' }, { id: 't2', title: 'delete offline', status: 'pending' }];
+    await page.evaluate(rows => new Promise((resolve, reject) => {
+        __net.cloud.todos = { todos: rows, lists: [] };
+        sessionStorage.setItem('__cloud', JSON.stringify(__net.cloud));
+        const open = indexedDB.open('acquacotta');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const tx = open.result.transaction('todos', 'readwrite');
+            rows.forEach(r => tx.objectStore('todos').put(r));
+            tx.oncomplete = () => { open.result.close(); resolve(); };
+        };
+    }), todos);
+    await goOffline(page);
+    await page.evaluate(() => Storage.deleteTodo('t2'));
+    await reload(page);
+    await pushed(page, 'todo');
+    assert.deepEqual(await cloudTitles(page), ['keep']);
+    assert.deepEqual(await todoTitles(page), ['keep']);
+});
+
 const HISTORY = 'GET /api/rt/ticket/7/history';
 const contents = history => (history || []).map(t => t.content);
 

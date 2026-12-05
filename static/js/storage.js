@@ -2188,7 +2188,15 @@
                 sameAccount(generation);
             }
             this._writes[kind] = (this._writes[kind] || 0) + 1;
-            if (authStatus && authStatus.logged_in) await this._setPending(kind, true);
+            if (!authStatus || !authStatus.logged_in) return;
+            // No base yet (this version never synced here): the copy as it stands
+            // before this edit is the best one, so an offline delete counts as one
+            if (DOCUMENTS[kind] && !await getFromStore(STORES.SYNC_STATUS, `base_${kind}`)) {
+                const snapshot = {};
+                for (const [field, store] of Object.entries(DOCUMENTS[kind].stores)) snapshot[field] = await getAllFromStore(store);
+                await this._saveBase(kind, snapshot);
+            }
+            await this._setPending(kind, true);
         },
 
         _writes: {},
