@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.39.2] - 2026-12-05
+
 ### Fixed
 
 - Travel: on a phone, a closed itinerary card's step chip (Depart, Arrive, Check In…) was
