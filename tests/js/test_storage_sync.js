@@ -267,6 +267,7 @@ test('a travel push sends its cursor and stores the merged trips the server retu
     const [body] = await travelPushes(page);
     assert.equal(body.base, null, 'nothing pulled yet');
     assert.equal(typeof body.writer, 'string');
+    assert.equal(body.incremental, true, 'asks for only the entries it has not seen');
     const stored = await page.evaluate(async () => (await Storage.getTrips()).map(t => [t.name, t.room || '']).sort());
     assert.deepEqual(stored, [['Added by an agent', ''], ['London', '707']]);
     assert.equal(await page.evaluate(() => Storage._travelSyncPending), false);
@@ -351,7 +352,7 @@ test('loading travel from the cloud sends the base and merges the increment', as
     const trip = await saveTrip(page, { name: 'London' });
     await page.evaluate((r, t, h) => __net.respond(r, 200, { status: 'ok', trips: [t], history: h, reset: true }), TRAVEL_SYNC, trip, chain(1, 2));
     await fireTravelPush(page);
-    const route = 'GET /api/travel/sync?base=h2';
+    const route = 'GET /api/travel/sync?incremental=1&base=h2';
     await page.evaluate((r, t, h) => __net.respond(r, 200, { trips: [t], history: h, reset: false }), route, trip, chain(3, 4));
     assert.equal(await page.evaluate(() => Storage.loadTravelFromCloud()), true);
     assert.equal(await page.evaluate(r => __net.count(r), route), 1);

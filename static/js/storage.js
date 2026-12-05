@@ -2389,7 +2389,7 @@
                 const trips = await getAllFromStore(STORES.TRIPS);
                 const res = await authenticatedFetch('/api/travel/sync', {
                     method: 'POST',
-                    body: JSON.stringify({ trips, base: await this._travelBase(), writer: this._travelWriter() })
+                    body: JSON.stringify({ trips, base: await this._travelBase(), writer: this._travelWriter(), incremental: true })
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const payload = await res.json();
@@ -2439,7 +2439,7 @@
             if (this._travelSyncPending) return false;  // don't clobber an unsynced local edit
             try {
                 const base = await this._travelBase();
-                const res = await authenticatedFetch('/api/travel/sync' + (base ? '?base=' + encodeURIComponent(base) : ''));
+                const res = await authenticatedFetch('/api/travel/sync?incremental=1' + (base ? '&base=' + encodeURIComponent(base) : ''));
                 if (!res.ok) return false;
                 if (this._travelSyncPending) return false;
                 const payload = await res.json();

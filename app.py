@@ -1601,10 +1601,12 @@ def api_save_discussions():
 def api_get_travel():
     """The caller's trips and the history entries they have not seen.
 
-    Query: ``base``, the newest history entry id the browser holds. Response:
-    ``{"trips": [...], "history": [...], "reset": bool}``, where ``history`` is the
-    entries after ``base``, or with ``reset`` the newest page when ``base`` is
-    missing or no longer held (``travel_plugin.history_since``). 401 without a
+    Query: ``incremental=1`` and ``base``, the newest history entry id the browser
+    holds. Response: ``{"trips": [...], "history": [...], "reset": bool}``, where
+    ``history`` is the entries after ``base``, or with ``reset`` the newest page when
+    ``base`` is missing or no longer held (``travel_plugin.history_since``). Without
+    ``incremental`` (a page loaded before it existed) ``history`` is every kept
+    entry, which that page replaces its own with. 401 without a
     session and credentials; an empty document when no Drive folder is configured;
     500 on a Drive API error.
     """
@@ -1615,6 +1617,8 @@ def api_get_travel():
         if not folder_id:
             return jsonify({"trips": [], "history": [], "reset": True})
         doc = travel_plugin.read_travel(drive_service, folder_id)
+        if not request.args.get("incremental"):
+            return jsonify({"trips": doc["trips"], "history": doc["history"]})
         entries, reset = travel_plugin.history_since(doc["history"], request.args.get("base"))
         return jsonify({"trips": doc["trips"], "history": entries, "reset": reset})
     except HttpError as e:
@@ -1664,8 +1668,10 @@ def api_save_travel():
     has not seen (``travel_plugin.rebase_trips``), and the response carries the
     merged ``trips``. Without ``base`` (a page loaded before rebasing) it is a plain
     replace. Response: ``{"status": "ok", "history": [...], "reset": bool}`` plus
-    ``trips`` when rebased; ``history`` is only what the browser has not seen
-    (``travel_plugin.history_since``), never the whole log. 400 on a malformed payload or no Drive folder; 500 on a Drive API error;
+    ``trips`` when rebased; with ``"incremental": true`` in the body, ``history`` is
+    only what the browser has not seen (``travel_plugin.history_since``). A page
+    loaded before that sends no marker and replaces its whole history with the
+    answer, so it gets every kept entry and no ``reset``. 400 on a malformed payload or no Drive folder; 500 on a Drive API error;
     503 while another write to the same file holds it too long.
     """
     if not is_logged_in():
@@ -1681,10 +1687,14 @@ def api_save_travel():
             return jsonify({"error": _client_message(ve)}), HTTPStatus.BAD_REQUEST
         if "base" not in sync_request:
             history = travel_plugin.save_trips(drive_service, folder_id, trips, "web")
-            entries, reset = travel_plugin.history_since(history, None)
-            return jsonify({"status": "ok", "history": entries, "reset": reset})
+            return jsonify({"status": "ok", "history": history})
         synced = travel_plugin.sync_from_web(
-            drive_service, folder_id, trips, sync_request.get("base"), sync_request.get("writer")
+            drive_service,
+            folder_id,
+            trips,
+            sync_request.get("base"),
+            sync_request.get("writer"),
+            sync_request.get("incremental") is True,
         )
         return jsonify({"status": "ok", **synced})
     except TimeoutError as e:

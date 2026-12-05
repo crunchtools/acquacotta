@@ -279,6 +279,54 @@ class TestBoundedHistory:
         assert synced["reset"] is True
         assert synced["history"] == held[-3:]
 
+    def test_a_folded_base_never_drops_or_reverts_another_writers_change(self, store, small):
+        trip = tp.add_trip(None, "f", {"name": "London", "hotel": ""})
+        phone = tp.read_travel(None, "f")
+        base = phone["history"][-1]["id"]
+        japan = tp.add_trip(None, "f", {"name": "Japan"})
+        tp.modify_trip(None, "f", trip["id"], {"hotel": "Park Hyatt"})
+        for k in range(tp._HISTORY_MAX):
+            tp.modify_trip(None, "f", japan["id"], {"notes": str(k)})
+        doc = store["doc"]
+        assert base not in [e["id"] for e in doc["history"]] and doc["checkpoint"]["id"] != base
+
+        synced = tp.sync_from_web(None, "f", phone["trips"], base, "phone")
+        by_name = {t["name"]: t for t in synced["trips"]}
+        assert "Japan" in by_name, "a trip created after the browser's base is not dropped"
+        assert by_name["London"]["hotel"] == "Park Hyatt", "an edit after the base is not reverted"
+        assert synced["reset"] is True
+
+    def test_a_base_at_the_checkpoint_saw_everything_folded(self, store, small):
+        trip = self._edits(tp._HISTORY_MAX + 1)
+        doc = store["doc"]
+        base = doc["checkpoint"]["id"]
+        stale = [{**trip, "room": "from the checkpoint", "flight": "UA 1"}]
+        tp.sync_from_web(None, "f", stale, base, "tab")
+        stored = store["doc"]["trips"][0]
+        assert stored["room"] == str(tp._HISTORY_MAX), "a kept change after the checkpoint is not undone"
+        assert stored["flight"] == "UA 1", "the browser's other edits land: it saw everything folded"
+
+    def test_an_undo_that_folds_still_returns_its_entries(self, store, small):
+        trip = tp.add_trip(None, "f", {"name": "London"})
+        for k in range(tp._HISTORY_MAX - 1):
+            tp.modify_trip(None, "f", trip["id"], {"room": str(k)})
+        last = store["doc"]["history"][-1]
+        assert len(store["doc"]["history"]) == tp._HISTORY_MAX
+        entries = tp.undo_change(None, "f", last["id"])
+        assert [e["reverts"] for e in entries] == [last["id"]]
+        assert entries[0]["id"] == store["doc"]["history"][-1]["id"]
+
+    @pytest.mark.parametrize("checkpoint", [{"folded": 3}, {"hash": None}, {"hash": 7, "folded": "x"}])
+    def test_a_malformed_checkpoint_reads_broken_and_never_raises(self, store, small, checkpoint):
+        trip = self._edits(3)
+        doc = store["doc"]
+        doc["checkpoint"] = checkpoint
+        tp.plugin_common.config_transport(None, "f", tp.PLUGIN_ID).upload_file(tp.TRAVEL_FILE, json.dumps(doc))
+        assert tp.verify_history(doc["history"], checkpoint) == 0
+        self._edits(tp._HISTORY_MAX, trip)  # past the cap: the fold must not raise
+        folded = store["doc"]["checkpoint"]
+        assert folded["broken"] is True and isinstance(folded["folded"], int)
+
     def test_older_pages_walk_back_to_the_start(self, store):
         trip = tp.clean_trip(_trip())
         other = tp.clean_trip(_trip(name="Other"))
@@ -742,13 +790,24 @@ class TestTravelRoutes:
         for k in range(4):
             authenticated_session.post("/api/travel/sync", json={"trips": [{**trip, "room": str(k)}]})
         held = drive["doc"]["history"]
-        res = authenticated_session.post(
-            "/api/travel/sync", json={"trips": [{**trip, "room": "9"}], "base": held[-1]["id"], "writer": "t"}
-        ).get_json()
+        sent = {"trips": [{**trip, "room": "9"}], "base": held[-1]["id"], "writer": "t", "incremental": True}
+        res = authenticated_session.post("/api/travel/sync", json=sent).get_json()
         assert res["reset"] is False and len(res["history"]) == 1
         assert res["history"][0]["prev"] == held[-1]["hash"]
-        got = authenticated_session.get(f"/api/travel/sync?base={res['history'][0]['id']}").get_json()
+        got = authenticated_session.get(f"/api/travel/sync?incremental=1&base={res['history'][0]['id']}").get_json()
         assert got["history"] == [] and got["reset"] is False
+
+    def test_a_page_from_before_incremental_reads_still_gets_every_kept_entry(self, authenticated_session, drive):
+        trip = tp.clean_trip(_trip())
+        for k in range(3):
+            authenticated_session.post("/api/travel/sync", json={"trips": [{**trip, "room": str(k)}]})
+        held = drive["doc"]["history"]
+        old_tab = {"trips": [{**trip, "room": "old tab"}], "base": held[-1]["id"], "writer": "t"}
+        res = authenticated_session.post("/api/travel/sync", json=old_tab).get_json()
+        assert [e["id"] for e in res["history"]] == [e["id"] for e in drive["doc"]["history"]]
+        assert "reset" not in res
+        got = authenticated_session.get(f"/api/travel/sync?base={held[-1]['id']}").get_json()
+        assert len(got["history"]) == len(drive["doc"]["history"])
 
     def test_older_history_route(self, authenticated_session, drive):
         trip = tp.clean_trip(_trip())

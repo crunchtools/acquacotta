@@ -22,7 +22,9 @@ All notable changes to this project are documented here. The format follows
   sends the whole history back (#294). Past 1,000 changes the oldest are folded into a
   checkpoint the hash chain continues from, so a hand edit still shows; older files are
   compacted on their next save. A sync returns only the changes the browser has not
-  seen, and a trip's history loads older changes on demand.
+  seen, and a trip's history loads older changes on demand. A browser whose last known
+  change was folded away never drops or reverts a change it did not see, and a page
+  loaded before this release still gets the whole kept history it expects.
 
 ## [2.39.2] - 2026-12-05
 

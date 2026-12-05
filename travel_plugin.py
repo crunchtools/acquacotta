@@ -472,9 +472,10 @@ def verify_history(history, checkpoint=None):
 
     The chain starts from ``checkpoint["hash"]`` when entries were folded into one
     (``_fold_history``), else from "". A checkpoint that folded a broken chain reads as
-    broken at 0, so compaction never launders an edit made by hand.
+    broken at 0, so compaction never launders an edit made by hand, and so does one
+    without a string ``hash`` (an edited file), rather than raising.
     """
-    if checkpoint and checkpoint.get("broken"):
+    if checkpoint and (checkpoint.get("broken") or not isinstance(checkpoint.get("hash"), str)):
         return 0
     prev = checkpoint["hash"] if checkpoint else ""
     for index, entry in enumerate(history):
@@ -607,8 +608,9 @@ def _fold_history(history, checkpoint):
     folded, kept = history[:cut], history[cut:]
     broken = verify_history(folded, checkpoint) is not None
     last = folded[-1] if isinstance(folded[-1], dict) else {}
+    earlier = (checkpoint or {}).get("folded")
     return kept, {
-        "folded": (checkpoint or {}).get("folded", 0) + len(folded),
+        "folded": (earlier if isinstance(earlier, int) else 0) + len(folded),
         "id": last.get("id"),
         "hash": last.get("hash", ""),
         "at": _now_iso(),
@@ -704,24 +706,26 @@ def _writer_lock(folder_id):
 def _write(drive_service, folder_id, build, source, reverts=None, writer=None):
     """Read, change and write the document under the user's lock.
 
-    ``build(trips, history)`` gets the stored trips (a copy it may change) and
-    history and returns ``(new_trips, result)``. The diff is recorded in the history,
-    the history compacted (``_fold_history``) and the document uploaded; nothing is
-    written when nothing changed. Returns ``(trips, history, result)`` as they stand
-    after the write, with ``history`` the entries kept.
+    ``build(trips, history, checkpoint)`` gets the stored trips (a copy it may
+    change), history and checkpoint and returns ``(new_trips, result)``. The diff is
+    recorded in the history, the history compacted (``_fold_history``) and the
+    document uploaded; nothing is written when nothing changed. Returns
+    ``(trips, history, result, added)`` as they stand after the write, with
+    ``history`` the entries kept and ``added`` the entries this write made.
     """
     with _writer_lock(folder_id):
         doc = _load(drive_service, folder_id)
         current = _safe_trips(doc["trips"])
-        trips, result = build(copy.deepcopy(current), doc["history"])
+        trips, result = build(copy.deepcopy(current), doc["history"], doc["checkpoint"])
         diffs = diff_trips(current, trips)
+        added = []
         if diffs:
-            _append_history(doc["history"], diffs, source, reverts, writer)
+            added = _append_history(doc["history"], diffs, source, reverts, writer)
             doc["history"], doc["checkpoint"] = _fold_history(doc["history"], doc["checkpoint"])
             doc["trips"] = trips
             content = json.dumps(doc, indent=2, ensure_ascii=False)
             plugin_common.config_transport(drive_service, folder_id, PLUGIN_ID).upload_file(TRAVEL_FILE, content)
-        return trips, doc["history"], result
+        return trips, doc["history"], result, added
 
 
 def save_trips(drive_service, folder_id, trips, source, reverts=None):
@@ -731,12 +735,17 @@ def save_trips(drive_service, folder_id, trips, source, reverts=None):
     before rebasing existed). ``source`` ("web" or "mcp") is recorded on each
     entry, and ``reverts`` when the write is an undo. Returns the history kept.
     """
-    return _write(drive_service, folder_id, lambda _stored, _history: (trips, None), source, reverts)[1]
+    return _write(drive_service, folder_id, lambda _stored, _history, _checkpoint: (trips, None), source, reverts)[1]
 
 
 def sync_from_web(
-    drive_service: Any, folder_id: str, trips: list[dict], base: str | None, writer: str | None
-) -> dict[str, list[dict]]:
+    drive_service: Any,
+    folder_id: str,
+    trips: list[dict],
+    base: str | None,
+    writer: str | None,
+    incremental: bool = True,
+) -> dict[str, Any]:
     """A browser's whole trips list, laid over the stored trips (``rebase_trips``).
 
     Args:
@@ -747,6 +756,8 @@ def sync_from_web(
             before its first pull. Anything but a string counts as None.
         writer: the browser tab's id (at most 64 characters), recorded on the
             entries this write makes; anything else counts as None.
+        incremental: False for a page loaded before incremental reads, which
+            replaces its whole history with the answer: it gets every kept entry.
 
     Returns:
         ``{"trips": [trip, ...], "history": [entry, ...], "reset": bool}``: the
@@ -762,13 +773,15 @@ def sync_from_web(
     """
     base = base if isinstance(base, str) else None
     writer = writer if isinstance(writer, str) and len(writer) <= _MAX_WRITER else None
-    merged, history, _ = _write(
+    merged, history, _, _ = _write(
         drive_service,
         folder_id,
-        lambda stored, log: (rebase_trips(stored, log, trips, base, writer), None),
+        lambda stored, log, checkpoint: (rebase_trips(stored, log, trips, base, writer, checkpoint), None),
         "web",
         writer=writer,
     )
+    if not incremental:
+        return {"trips": merged, "history": history}
     entries, reset = history_since(history, base)
     return {"trips": merged, "history": entries, "reset": reset}
 
@@ -780,7 +793,7 @@ def _mutate(drive_service, folder_id, change):
     "not found" and writes nothing.
     """
 
-    def build(trips, _history):
+    def build(trips, _history, _checkpoint):
         untouched = copy.deepcopy(trips)
         result = change(trips)
         return (trips if result is not None else untouched), result
@@ -791,13 +804,18 @@ def _mutate(drive_service, folder_id, change):
 # Rebasing a browser's list: what it has not seen stays
 
 
-def _unseen_paths(history, base, writer):
+def _unseen_paths(history, base, writer, checkpoint=None, stored=()):
     """Per trip id, the paths changed after ``base`` by anyone but ``writer``.
 
     A created or deleted trip is ``("*",)``: the whole trip. With no ``base`` (or
-    one the history no longer holds) every entry is unseen.
+    one the history no longer holds) every entry is unseen. Once entries were folded
+    (``checkpoint``), a ``base`` that is neither held nor the last folded entry may
+    predate changes the history no longer shows, so every ``stored`` trip is unseen
+    whole: the browser's edits to them wait for a pull rather than undo those.
     """
     ids = [e.get("id") for e in history if isinstance(e, dict)]
+    if checkpoint and base not in ids and (base is None or base != checkpoint.get("id")):
+        return {trip["id"]: {("*",)} for trip in stored}
     start = ids.index(base) + 1 if base in ids else 0
     touched = {}
     for entry in history[start:]:
@@ -865,7 +883,12 @@ def _lay_over(stored, sent, touched):
 
 
 def rebase_trips(
-    stored: list[dict], history: list[dict], sent: list[dict], base: str | None = None, writer: str | None = None
+    stored: list[dict],
+    history: list[dict],
+    sent: list[dict],
+    base: str | None = None,
+    writer: str | None = None,
+    checkpoint: dict | None = None,
 ) -> list[dict]:
     """The browser's trips ``sent`` laid over the ``stored`` ones.
 
@@ -880,6 +903,8 @@ def rebase_trips(
         base: the id of the newest entry the browser holds; None means it has
             seen none of them.
         writer: the browser tab's id; entries it wrote never count as unseen.
+        checkpoint: the document's checkpoint when entries were folded; a
+            ``base`` folded away counts every stored trip as unseen.
 
     Returns:
         The trips to store: a new list of trip dicts.
@@ -891,7 +916,7 @@ def rebase_trips(
     takes the browser's other edits, a trip created since is kept, and one deleted
     since stays deleted. Trips nobody else touched are the browser's as sent.
     """
-    unseen = _unseen_paths(history, base, writer)
+    unseen = _unseen_paths(history, base, writer, checkpoint, stored)
     by_id = {t["id"]: t for t in stored}
     merged, sent_ids = [], set()
     for trip in sent:
@@ -1142,14 +1167,14 @@ def undo_change(drive_service, folder_id, entry_id, source="mcp"):
     """Undo one history entry and record the undo. Returns the new entries, or None if
     no entry has that id; raises ValueError when it cannot be undone."""
 
-    def build(trips, history):
+    def build(trips, history, _checkpoint):
         entry = next((e for e in history if isinstance(e, dict) and e.get("id") == entry_id), None)
         if entry is None:
             return trips, None
-        return revert_entry(trips, entry), len(history)
+        return revert_entry(trips, entry), True
 
-    _trips, history, before = _write(drive_service, folder_id, build, source, reverts=entry_id)
-    return None if before is None else history[before:]
+    _trips, _history, found, added = _write(drive_service, folder_id, build, source, reverts=entry_id)
+    return added if found else None
 
 
 # Mutations (MCP)
