@@ -337,6 +337,30 @@
     /**
      * Delete many keys from one store in a single transaction.
      */
+    // Deletes and puts across stores in one transaction: all land or none do.
+    function bulkWrite(deletesByStore, putsByStore) {
+        const names = [...new Set([...Object.keys(deletesByStore), ...Object.keys(putsByStore)])];
+        if (names.length === 0) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+            if (!db) {
+                reject(new Error('Database not initialized'));
+                return;
+            }
+            const transaction = db.transaction(names, 'readwrite');
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error || new Error('bulkWrite aborted'));
+            try {
+                for (const [name, keys] of Object.entries(deletesByStore)) keys.forEach(key => transaction.objectStore(name).delete(key));
+                for (const [name, records] of Object.entries(putsByStore)) records.forEach(record => transaction.objectStore(name).put(record));
+            } catch (e) {
+                // Left alone, the requests already made would still commit
+                transaction.abort();
+                reject(e);
+            }
+        });
+    }
+
     function bulkDelete(storeName, keys) {
         if (!keys || keys.length === 0) return Promise.resolve();
         return new Promise((resolve, reject) => {
@@ -2232,9 +2256,13 @@
 
         // The cloud copy a full-replace document was last synced with (mergeById's base).
         _saveBase: function(kind, doc) {
+            return putInStore(STORES.SYNC_STATUS, this._baseRecord(kind, doc));
+        },
+
+        _baseRecord: function(kind, doc) {
             const value = {};
             for (const field of Object.keys(DOCUMENTS[kind].stores)) value[field] = doc[field] || [];
-            return putInStore(STORES.SYNC_STATUS, { key: `base_${kind}`, value });
+            return { key: `base_${kind}`, value };
         },
 
         // Push a whole document (Todos, Discussions) without clobbering a newer
@@ -2273,8 +2301,14 @@
             if (writes !== this._writes[kind]) return null;
             sameAccount(generation);
             // Same tick as the check, so an edit's own write lands after these
-            await Promise.all([this._saveBase(kind, seen),
-                ...deltas.flatMap(([store, puts, drops]) => [bulkDelete(store, drops), bulkPut({ [store]: puts })])]);
+            // With the base they imply, in one transaction: a base ahead of the
+            // local copy would pass a stale record off as this device's edit
+            const deletes = {}, puts = { [STORES.SYNC_STATUS]: [this._baseRecord(kind, seen)] };
+            for (const [store, put, drop] of deltas) {
+                deletes[store] = drop;
+                puts[store] = put;
+            }
+            await bulkWrite(deletes, puts);
             const pushed = await authenticatedFetch(route, { method: 'POST', body: JSON.stringify(doc) });
             if (!pushed.ok) throw new Error(`HTTP ${pushed.status}`);
             sameAccount(generation);

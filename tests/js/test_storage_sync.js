@@ -615,6 +615,28 @@ test('with no base yet, a to-do deleted offline stays deleted', async ({ page })
     assert.deepEqual(await todoTitles(page), ['keep']);
 });
 
+test("a merge's local writes and its base land together or not at all", async ({ page }) => {
+    await createTodo(page, 'shared');
+    await fireOnly(page);
+    await page.evaluate(() => { __net.cloud.todos.todos[0].notes = 'R1'; });
+    await createTodo(page, 'mine');
+    // The local write of the cloud's R1 fails (quota, a closing page)
+    const notes = await page.evaluate(async () => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function(record, ...rest) {
+            if (this.name === 'todos' && record.notes === 'R1') throw new DOMException('full', 'QuotaExceededError');
+            return put.call(this, record, ...rest);
+        };
+        try { await Storage.syncTodosToCloud(); } finally { IDBObjectStore.prototype.put = put; }
+        return (await Storage.getTodos()).find(t => t.title === 'shared').notes;
+    });
+    assert.equal(notes, '', 'R1 never reached the local copy');
+    // The other device moves on to R2; the retry must not push the stale copy over it.
+    await page.evaluate(() => { __net.cloud.todos.todos[0].notes = 'R2'; });
+    await page.evaluate(() => Storage.syncTodosToCloud());
+    assert.equal(await page.evaluate(() => __net.cloud.todos.todos.find(t => t.title === 'shared').notes), 'R2');
+});
+
 const HISTORY = 'GET /api/rt/ticket/7/history';
 const contents = history => (history || []).map(t => t.content);
 
