@@ -9468,10 +9468,15 @@
             return travelChoiceSelect(i, 'type', AcquacottaUtils.TRAVEL_TYPES, `ty-${travelSlug(i.type)}`).replace('ev st', 'ev');
         }
 
-        // The step chip is outlined in the type's colour; Food and Activity have none.
+        // A step chip is green for a start and slate for an end, whatever the type.
+        function travelStepClass(i) {
+            return AcquacottaUtils.TRAVEL_STEPS[i.type].indexOf(i.step) ? 'sp-end' : 'sp-start';
+        }
+
+        // Food and Activity have no step.
         function travelStepSelect(i) {
             const steps = AcquacottaUtils.TRAVEL_STEPS[i.type];
-            return steps.length ? travelChoiceSelect(i, 'step', steps, steps.indexOf(i.step) ? 'sp-end' : 'sp-start') : '';
+            return steps.length ? travelChoiceSelect(i, 'step', steps, travelStepClass(i)) : '';
         }
 
         function travelChoiceSelect(i, field, choices, cls) {
@@ -9556,7 +9561,7 @@
                     <div class="todo-content">
                         <div class="travel-card-chips">
                             <span class="ev ev-type ty-${travelSlug(i.type)}">${escapeHtml(i.type)}</span>
-                            ${i.step ? `<span class="ev ev-step st ty-${travelSlug(i.type)}">${escapeHtml(i.step)}</span>` : '<span class="ev-step"></span>'}
+                            ${i.step ? `<span class="ev ev-step st ${travelStepClass(i)}">${escapeHtml(i.step)}</span>` : '<span class="ev-step"></span>'}
                             <span class="ev ev-status st st-${travelSlug(i.status)}">${escapeHtml(i.status)}</span></div>
                         <div class="travel-card-line travel-card-title">${escapeHtml(AcquacottaUtils.splitTravelLink(i.description)[0]) || '<span class="sub">Tap to fill in</span>'}</div>
                         <div class="travel-card-line sub">${when}</div>
