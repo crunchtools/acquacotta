@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.43.0] - 2026-12-14
+
 ### Added
 
 - Travel: each itinerary row has a Done checkbox, and a row counts as done once its date
