@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.43.1] - 2026-12-14
+
+### Security
+
+- The image now installs the fixed Apache httpd build (2.4.63-13.el10_3.9) on top of its base, closing the mod_lua flaw CVE-2026-137827 that held back the 2.43.0 image.
+
 ## [2.43.0] - 2026-12-14
 
 ### Added
