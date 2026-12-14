@@ -120,6 +120,13 @@ class TestValidation:
         assert "who" not in clean  # unknown fields are dropped
         assert tp.clean_item({"id": str(uuid.uuid4()), "type": "Food", "step": "Depart"})["step"] == ""
 
+    def test_clean_item_done_is_unset_true_or_false(self):
+        assert tp.clean_item(_item())["done"] is None
+        assert tp.clean_item(_item(done=True))["done"] is True
+        assert tp.clean_item(_item(done=False))["done"] is False
+        with pytest.raises(ValueError):
+            tp.clean_item(_item(done="yes"))
+
     def test_clean_item_rounds_cost_and_keeps_the_map_place(self):
         clean = tp.clean_item(_item(cost=12.345, map=" ULB Solbosch ", time="09:30"))
         assert clean["cost"] == 12.35
@@ -393,6 +400,15 @@ class TestMutations:
         actions = [e["action"] for e in store["doc"]["history"]]
         assert actions == ["create", "update", "update", "update", "update", "delete"]
         assert all(e["source"] == "mcp" for e in store["doc"]["history"])
+
+    def test_done_is_set_by_modify_and_logged(self, store):
+        trip = tp.add_trip(None, "f", {"name": "Boston"})
+        item = tp.add_item(None, "f", trip["id"], {"date": "2027-05-01"})
+        assert item["done"] is None
+        assert tp.modify_item(None, "f", trip["id"], item["id"], {"done": True})["done"] is True
+        assert tp.modify_item(None, "f", trip["id"], item["id"], {"city": "CLE", "done": None})["done"] is True
+        change = store["doc"]["history"][-2]["changes"]
+        assert change == [{"path": ["items", item["id"], "done"], "before": None, "after": True}]
 
     def test_missing_ids_write_nothing(self, store):
         missing = str(uuid.uuid4())

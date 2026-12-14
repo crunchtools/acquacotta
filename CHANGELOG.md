@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Travel: each itinerary row has a Done checkbox, and a row counts as done once its date
+  and time have passed. Done rows drop out of the itinerary behind one line, "✓ 12 done ·
+  Show", which brings them back greyed out. Tick a row to finish it early; untick a
+  passed row to keep it showing. Agents can set it too: `update_itinerary_item` takes
+  `done`.
+
 ## [2.42.1] - 2026-12-05
 
 ### Fixed

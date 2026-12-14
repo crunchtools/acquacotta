@@ -132,6 +132,7 @@ _ITEM_FIELDS = (
     "map",
     "cost",
     "currency",
+    "done",
 )
 # Fields a diff ignores: bookkeeping, not something the user changed.
 _UNTRACKED = ("updated_at", "created_at", "rates")  # rates refresh on their own (see ecb_rates)
@@ -241,6 +242,12 @@ def _clean_bool(value, name, default):
     return value
 
 
+def _clean_done(value):
+    """A row's done mark: None follows the clock (done once its time passes),
+    True is ticked done early, False keeps a passed row showing."""
+    return None if value is None else _clean_bool(value, "done", None)
+
+
 def _clean_texts(record, fields):
     """The text ``fields`` of a trip or row, each checked by _clean_text."""
     return {field: _clean_text(record.get(field), field) for field in fields}
@@ -294,6 +301,7 @@ def clean_item(item):
         "map": _clean_text(item.get("map"), "map").strip(),
         "cost": _clean_cost(item.get("cost")),
         "currency": _clean_currency(item.get("currency")),
+        "done": _clean_done(item.get("done")),
     }
     clean.update(_clean_texts(item, ITEM_TEXT_FIELDS))
     return clean
@@ -1430,7 +1438,8 @@ def register_mcp_tools(mcp, require_ctx):
             hotel_confirmation, airport, parking, flight, rental_car, notes,
             on_family_calendar, items (itinerary rows: id, date, time, type,
             step, status, country, city, map, reservation, cost, currency,
-            description, notes) and link.
+            description, notes, done) and link. done is null while a row follows
+            the clock, true when ticked done early, false when kept showing.
         """
         return [_link(t) for t in _call(query_trips, upcoming, q)]
 
@@ -1592,9 +1601,11 @@ def register_mcp_tools(mcp, require_ctx):
         currency: str | None = None,
         description: str | None = None,
         notes: str | None = None,
+        done: bool | None = None,
     ) -> dict:
         """Change fields on one itinerary row; only the ones given change (see
-        add_itinerary_item)."""
+        add_itinerary_item). done: true marks the row done before its time (the
+        app hides it); false keeps it showing after its time has passed."""
         fields = {k: v for k, v in locals().items() if k in _ITEM_FIELDS}
         item = _call(modify_item, trip_id, item_id, fields)
         if item is None:
