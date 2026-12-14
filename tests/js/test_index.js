@@ -1235,12 +1235,39 @@ test('a sync landing under an open add dialog keeps the list it chose', TWO_LIST
 
 test('a phone card colours its step chip by start and end, like the table', {}, async ({ page }) => {
     const steps = await page.evaluate(() => {
-        const item = (step, type) => ({ id: step, date: '2026-12-06', type, step, status: 'Paid' });
+        const item = (step, type) => ({ id: step, date: '2099-12-06', type, step, status: 'Paid' });
         const html = renderItinerary({ items: [item('Depart', 'Flight'), item('Check Out', 'Lodging')] });
         const doc = new DOMParser().parseFromString(html, 'text/html');
         return [...doc.querySelectorAll('.travel-item-card .ev-step')].map(el => el.className);
     });
     assert.deepEqual(steps, ['ev ev-step st sp-start', 'ev ev-step st sp-end']);
+});
+
+test('done rows drop out behind a Show line, and a tick saves the least that says it', {}, async ({ page }) => {
+    const seen = await page.evaluate(async () => {
+        const row = (id, date, done = null) => ({ id, date, time: '', type: 'Activity', step: '', status: 'Booked', done });
+        const trip = { id: 't1', name: 'London', items: [row('past', '2020-01-01'), row('ticked', '2099-01-01', true),
+            row('kept', '2020-01-02', false), row('ahead', '2099-01-02')] };
+        const ids = html => [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('.travel-item-card')].map(el => el.dataset.row);
+        travelShowDone = false;
+        const hidden = renderItinerary(trip);
+        travelShowDone = true;
+        const shown = renderItinerary(trip);
+        travelShowDone = false;
+        const saved = [];
+        travelCurrentTripId = 't1';
+        Storage.getTrip = async () => trip;
+        Storage.saveTrip = async t => { saved.push(t.items.map(i => [i.id, i.done])); };
+        window.renderTripDetail = async () => {};
+        await toggleTravelDone('ahead', true);
+        await toggleTravelDone('past', false);
+        return { hidden: ids(hidden), shown: ids(shown), line: hidden.includes('2 done'), saved };
+    });
+    assert.deepEqual(seen.hidden, ['kept', 'ahead']);
+    assert.deepEqual(seen.shown, ['past', 'ticked', 'kept', 'ahead']);
+    assert.ok(seen.line);
+    assert.deepEqual(seen.saved[0].find(r => r[0] === 'ahead'), ['ahead', true]);
+    assert.deepEqual(seen.saved[1].find(r => r[0] === 'past'), ['past', false]);
 });
 
 test('a trip history loads older pages on demand, and Undo works on a loaded entry', {

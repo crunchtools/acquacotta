@@ -646,6 +646,33 @@ describe('normalizeTravelItem', function() {
     });
 });
 
+describe('travel done rows', function() {
+    var now = { date: '2026-12-14', time: '09:30' };
+    var row = function(date, time, done) { return { date: date, time: time || '', done: done === undefined ? null : done }; };
+
+    it('should pass a row once its date and time are behind the clock', function() {
+        expect(utils.travelItemPassed(row('2026-12-13'), now)).toBe(true);
+        expect(utils.travelItemPassed(row('2026-12-14'), now)).toBe(false);  // a date alone lasts the day
+        expect(utils.travelItemPassed(row('2026-12-14', '08:00'), now)).toBe(true);
+        expect(utils.travelItemPassed(row('2026-12-14', '12:05'), now)).toBe(false);
+        expect(utils.travelItemPassed(row(null), now)).toBe(false);
+    });
+
+    it('should let a tick or an untick override the clock', function() {
+        expect(utils.travelItemDone(row('2026-12-20', '', true), now)).toBe(true);
+        expect(utils.travelItemDone(row('2026-12-01', '', false), now)).toBe(false);
+        expect(utils.travelItemDone(row('2026-12-01'), now)).toBe(true);
+    });
+
+    it('should store the least that says it', function() {
+        expect(utils.travelDoneValue(row('2026-12-20'), now, true)).toBe(true);
+        expect(utils.travelDoneValue(row('2026-12-20'), now, false)).toBe(null);
+        expect(utils.travelDoneValue(row('2026-12-01'), now, false)).toBe(false);
+        expect(utils.travelDoneValue(row('2026-12-01'), now, true)).toBe(null);
+        expect(utils.normalizeTravelItem({ type: 'Food', done: 'yes' }).done).toBe(null);
+    });
+});
+
 describe('linkifyText', function() {
     it('should link bare URLs and [label](url), escaping the rest', function() {
         var html = utils.linkifyText('See [CentOS](https://connect.centos.org/) or https://fosdem.org. <b>');

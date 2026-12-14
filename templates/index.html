@@ -416,6 +416,13 @@
         .travel-table tr.travel-new-day td { border-top: 2px solid var(--bg-tertiary); }
         .travel-table tr.travel-cancelled td:not(.travel-drag) { opacity: 0.5; }
         .travel-table tr.travel-cancelled td[data-field="description"] { text-decoration: line-through; }
+        .travel-table tr.travel-done td:not(.travel-drag):not(.travel-check) { opacity: 0.5; }
+        .travel-table tr.travel-done td[data-field="description"], .travel-item-card.travel-done .travel-card-title { text-decoration: line-through; }
+        .travel-item-card.travel-done .todo-content { opacity: 0.55; }
+        .travel-check { text-align: center; }
+        .travel-check input { width: 1rem; height: 1rem; margin: 0.15rem 0 0; cursor: pointer; accent-color: var(--accent); }
+        .travel-done-toggle { font-size: 0.8rem; color: var(--text-secondary); margin: 0 0 0.5rem; }
+        .travel-done-toggle button { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0 0.25rem; font-size: inherit; width: auto; }
         .travel-table td.travel-date, .travel-table td[data-field="time"] { white-space: nowrap; }
         .travel-table td.travel-cost, .travel-table th.travel-cost { text-align: right; white-space: nowrap; }
         .travel-table tr.travel-total-row td { font-weight: 600; border-bottom: none; vertical-align: top; }
@@ -9534,6 +9541,25 @@
             ['description', 'Description', 'text', null], ['notes', 'Notes', 'text', null]
         ];
         let travelOpenCard = null;  // the phone card showing its fields
+        let travelShowDone = false;  // done rows are hidden until asked for
+
+        // Now on the app's clock, the way a row's date and time are written.
+        function travelNow() {
+            const time = new Date().toLocaleTimeString('en-GB', { timeZone: appTimezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+            return { date: travelToday(), time };
+        }
+
+        // Tick or untick a row; a row whose time has passed is done unless unticked.
+        async function toggleTravelDone(itemId, checked) {
+            const t = await Storage.getTrip(travelCurrentTripId);
+            const item = t?.items.find(i => i.id === itemId);
+            if (item) await saveTravelFields(itemId, { done: AcquacottaUtils.travelDoneValue(item, travelNow(), checked) });
+        }
+
+        function toggleTravelShowDone() {
+            travelShowDone = !travelShowDone;
+            renderTripDetail();
+        }
 
         // A new type keeps the step when it has one of that name (Flight to Train),
         // else takes its first (see normalizeTravelItem).
@@ -9580,10 +9606,20 @@
         }
 
         function renderItinerary(t) {
-            const items = t.items || [];
-            if (!items.length) {
+            const all = t.items || [];
+            if (!all.length) {
                 return '<div class="empty" style="padding: 1.5rem;">No itinerary yet. Use + Row, or hand the trip to an agent over MCP.</div>';
             }
+            // Done rows (ticked, or passed and not unticked) drop out behind one line.
+            const now = travelNow();
+            const isDone = i => AcquacottaUtils.travelItemDone(i, now);
+            const doneCount = all.filter(isDone).length;
+            const items = travelShowDone ? all : all.filter(i => !isDone(i));
+            const toggle = doneCount ? `<div class="travel-done-toggle">&#10003; ${doneCount} done ·
+                <button onclick="toggleTravelShowDone()">${travelShowDone ? 'Hide' : 'Show'}</button></div>` : '';
+            if (!items.length) return `${toggle}<div class="empty" style="padding: 1.5rem;">Everything on this trip is done.</div>`;
+            const check = i => `<input type="checkbox" ${isDone(i) ? 'checked' : ''} aria-label="Done" title="Done"
+                onclick="event.stopPropagation()" onchange="toggleTravelDone('${i.id}', this.checked)">`;
             const handle = i => `<button aria-label="Drag to move; arrow keys move one place" title="Drag to move"
                 onpointerdown="startTravelDrag(event, '${i.id}')" onkeydown="travelDragKey(event, '${i.id}')" onclick="event.stopPropagation()">&#10303;</button>`;
             const del = i => `<button onclick="event.stopPropagation(); deleteItemConfirm('${i.id}')" title="Delete row" aria-label="Delete">&times;</button>`;
@@ -9604,18 +9640,19 @@
                     const tip = ['reservation', 'description', 'notes', 'map'].includes(field) && i[field] ? ` title="${escapeHtml(i[field])}"` : '';
                     return `<td class="travel-cell ${cls}" data-item="${i.id}" data-field="${field}" data-kind="${kind}"${tip} onclick="editTravelCell(this)"><div class="tc">${view}</div></td>`;
                 }).join('');
-                const classes = ['travel-row', first && n ? 'travel-new-day' : '', i.status === 'Cancelled' ? 'travel-cancelled' : ''].join(' ');
-                return `<tr class="${classes}" data-row="${i.id}"><td class="travel-drag">${handle(i)}</td>${cells}<td class="travel-del">${del(i)}</td></tr>`;
+                const classes = ['travel-row', first && n ? 'travel-new-day' : '', i.status === 'Cancelled' ? 'travel-cancelled' : '',
+                    isDone(i) ? 'travel-done' : ''].join(' ');
+                return `<tr class="${classes}" data-row="${i.id}"><td class="travel-drag">${handle(i)}</td><td class="travel-check">${check(i)}</td>${cells}<td class="travel-del">${del(i)}</td></tr>`;
             }).join('');
-            const cols = `<col style="width: 2rem">${TRAVEL_COLUMNS.map(c => c[3] ? `<col style="width: ${c[3]}rem">` : '<col>').join('')}<col style="width: 2.2rem">`;
+            const cols = `<col style="width: 2rem"><col style="width: 1.8rem">${TRAVEL_COLUMNS.map(c => c[3] ? `<col style="width: ${c[3]}rem">` : '<col>').join('')}<col style="width: 2.2rem">`;
             const head = TRAVEL_COLUMNS.map(([field, label]) => `<th class="${field === 'cost' ? 'travel-cost' : ''}">${label}</th>`).join('');
             const costAt = TRAVEL_COLUMNS.findIndex(c => c[0] === 'cost');
             const total = travelTotal(t);
-            const totalRow = total.sum ? `<tr class="travel-total-row"><td colspan="${costAt}"></td><td>Total</td>
+            const totalRow = total.sum ? `<tr class="travel-total-row"><td colspan="${costAt + 1}"></td><td>Total</td>
                 <td class="travel-cost">${total.sum.split(' · ').map(escapeHtml).join('<br>')}</td>
                 <td colspan="${TRAVEL_COLUMNS.length - costAt}" class="travel-total-detail">${escapeHtml(total.detail)}</td></tr>` : '';
             const table = `<div class="travel-table-wrap"><table class="travel-table"><colgroup>${cols}</colgroup>
-                <thead><tr><th></th>${head}<th></th></tr></thead>
+                <thead><tr><th></th><th></th>${head}<th></th></tr></thead>
                 <tbody>${rows}${totalRow}</tbody></table></div>`;
 
             const cards = items.map((i, n) => {
@@ -9629,8 +9666,9 @@
                     i.reservation && travelCellLink(i.reservation)]);
                 const what = line([i.cost !== null && escapeHtml(travelMoney(i.cost, i.currency)),
                     i.map && travelCellLink(i.map, true), i.notes && travelCellLink(i.notes)]);
-                return `${head}<div class="todo-item travel-item-card ty-${travelSlug(i.type)}" data-row="${i.id}" onclick="openTravelCard('${i.id}')">
+                return `${head}<div class="todo-item travel-item-card ty-${travelSlug(i.type)} ${isDone(i) ? 'travel-done' : ''}" data-row="${i.id}" onclick="openTravelCard('${i.id}')">
                     <div class="travel-drag">${handle(i)}</div>
+                    <div class="travel-check">${check(i)}</div>
                     <div class="todo-content">
                         <div class="travel-card-chips">
                             <span class="ev ev-type ty-${travelSlug(i.type)}">${escapeHtml(i.type)}</span>
@@ -9645,7 +9683,7 @@
             }).join('');
             const cardsTotal = total.sum ? `<div class="travel-cards-total">Total ${escapeHtml(total.sum)}
                 ${total.detail ? `<div class="sub">${escapeHtml(total.detail)}</div>` : ''}</div>` : '';
-            return table + `<div class="travel-cards">${cards}${cardsTotal}</div>`;
+            return toggle + table + `<div class="travel-cards">${cards}${cardsTotal}</div>`;
         }
 
         // A phone card opened in place: the chips as pickers, every other field an

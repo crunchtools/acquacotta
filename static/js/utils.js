@@ -598,7 +598,41 @@
         });
         if (row.cost === undefined) row.cost = null;
         if (row.date === undefined) row.date = null;
+        if (typeof row.done !== 'boolean') row.done = null;
         return row;
+    }
+
+    /**
+     * Whether an itinerary row's moment has passed: its date and time, read on
+     * the app's clock. A row with only a date passes when that day ends; one with
+     * no date never does.
+     *
+     * @param {Object} item - itinerary row
+     * @param {{date: string, time: string}} now - YYYY-MM-DD and HH:MM
+     * @returns {boolean}
+     */
+    function travelItemPassed(item, now) {
+        if (!item.date) return false;
+        if (item.date !== now.date) return item.date < now.date;
+        return Boolean(item.time) && item.time <= now.time;
+    }
+
+    /**
+     * Whether a row is done: ticked (done true), kept showing (done false), or
+     * else done once it has passed.
+     */
+    function travelItemDone(item, now) {
+        return typeof item.done === 'boolean' ? item.done : travelItemPassed(item, now);
+    }
+
+    /**
+     * The done value a tick or untick stores: the least that says it. Ticking a
+     * passed row, or unticking one still ahead, goes back to following the clock.
+     */
+    function travelDoneValue(item, now, checked) {
+        var passed = travelItemPassed(item, now);
+        if (checked) return passed ? null : true;
+        return passed ? false : null;
     }
 
     /**
@@ -838,6 +872,9 @@
         parseTravelDate: parseTravelDate,
         parseTravelTime: parseTravelTime,
         normalizeTravelItem: normalizeTravelItem,
+        travelItemPassed: travelItemPassed,
+        travelItemDone: travelItemDone,
+        travelDoneValue: travelDoneValue,
         linkifyText: linkifyText,
         TRAVEL_TYPES: TRAVEL_TYPES,
         TRAVEL_STEPS: TRAVEL_STEPS,
