@@ -18,6 +18,15 @@ RUN uv export --frozen --no-dev --no-emit-project --python 3.12 \
 
 FROM quay.io/crunchtools/acquacotta-base:latest
 
+# The base still carries httpd 2.4.63-13.el10_2.8, whose mod_lua has
+# CVE-2026-137827 and fails the image scan. Pin the fixed build exactly (S1);
+# drop this once acquacotta-base ships el10_3.9 or later.
+ARG HTTPD_EVR=2.4.63-13.el10_3.9
+RUN dnf -y upgrade httpd-${HTTPD_EVR} httpd-core-${HTTPD_EVR} \
+      httpd-tools-${HTTPD_EVR} httpd-filesystem-${HTTPD_EVR} \
+      mod_lua-${HTTPD_EVR} \
+ && dnf clean all
+
 WORKDIR /app
 
 # Install Python production dependencies. Dependencies come from uv.lock
