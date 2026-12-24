@@ -4,11 +4,17 @@
 # minimum version, and runs it on the runner's own podman (no `container:`, no
 # Docker): the same engine on GitHub's runners and ours. One image build per
 # release; a pull request test-builds only when a Containerfile or lockfile changes. Every
-# secret is an org secret: a fork's PR gets none, pull_request_target runs the
+# secret but the cosign key is an org secret; that key lives only in each signing
+# repo's cosign-signing environment, which the default branch and v*.*.* tags
+# alone may use. A fork's PR gets no secret, pull_request_target runs the
 # default branch's copy of this file, and only Prime's credential may change a
 # workflow. Every job that holds one runs on our uncached runners, or GitHub's
 # for a fork. The Claude token never reaches a model reading a fork's PR or an
 # outsider's issue: ai gets it only for this repo's own PRs and members' issues.
+# The OpenRouter key reaches no issue, but every PR, a fork's included:
+# Gatehouse must review it, and released code, never the PR's, passes it on.
+# A `promote_tag: vX.Y.Z` dispatch publishes an existing tag's image with no
+# release PR: check, image, boot and promote run on the tag's commit, and write does not.
 name: CI
 on:
   push:
@@ -17,7 +23,7 @@ on:
   pull_request_review_comment: { types: [created, edited, deleted] }
   issues: { types: [opened, labeled, reopened] }
   schedule: [{ cron: "17 6 * * 1" }, { cron: "47 */6 * * *" }]  # weekly: audit, rebuild, keepalive; 6-hourly: parent image moved?
-  workflow_dispatch: { inputs: { version: { type: string }, item: { type: string }, includes: { type: string } } }  # item: an optional work-item id (aN) for the release PR; includes: the ids it ships
+  workflow_dispatch: { inputs: { version: { type: string }, item: { type: string }, includes: { type: string }, promote_tag: { type: string } } }  # item: an optional work-item id (aN) for the release PR; includes: the ids it ships; promote_tag: vX.Y.Z, publish that existing tag's image
 permissions: {}
 jobs:
   check:  # no secret, read token: the one level a fork's PR runs; our uncached runners otherwise
@@ -26,7 +32,7 @@ jobs:
       contains(fromJSON('["pull_request","schedule"]'), github.event_name)
       || contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.UNCACHED_RUNNER_LABEL || 'ubuntu-latest' }}
-    permissions: { contents: read, security-events: write, actions: write }  # actions: the 60-day schedule keepalive
+    permissions: { contents: read, security-events: write, actions: write, pull-requests: read }  # actions: the 60-day schedule keepalive; pull-requests: a push's merged PR
     outputs: { result: "${{ steps.e.outputs.result }}" }
     env: { GITHUB_TOKEN: "${{ github.token }}" }
     steps: &event
@@ -45,7 +51,10 @@ jobs:
     runs-on: &secret ${{ (github.event_name == 'issues' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) || github.event_name != 'issues' && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.UNCACHED_RUNNER_LABEL == 'crunchtools-uncached' && 'crunchtools-uncached' || 'ubuntu-latest' }}
     permissions: { contents: read, issues: read, pull-requests: read }
     outputs: { p0: "${{ steps.e.outputs.p0 }}", p1: "${{ steps.e.outputs.p1 }}", p2: "${{ steps.e.outputs.p2 }}", p3: "${{ steps.e.outputs.p3 }}" }
-    env: { GITHUB_TOKEN: "${{ github.token }}", CLAUDE_CODE_OAUTH_TOKEN: "${{ (github.event_name == 'issues' && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.issue.author_association) || github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository) && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", OPENROUTER_API_KEY: "${{ secrets.OPENROUTER_API_KEY }}" }
+    # OpenRouter reaches every PR and no issue, a fork's PR too: Gatehouse is a fork PR's required review.
+    # The job's one step is the digest-pinned bootstrap, which runs no PR code and passes the key only to
+    # the gatehouse CLI, never to a model. An outsider's issue gets neither key.
+    env: { GITHUB_TOKEN: "${{ github.token }}", CLAUDE_CODE_OAUTH_TOKEN: "${{ (github.event_name == 'issues' && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.issue.author_association) || github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository) && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", OPENROUTER_API_KEY: "${{ github.event_name == 'pull_request_target' && secrets.OPENROUTER_API_KEY || '' }}" }
     steps: *event
   image:  # one build per release: verifies the parent itself, builds FROM @digest through the socket, gates, pushes gated-<sha>
     name: sdlc / image (${{ github.event_name }})
@@ -55,14 +64,14 @@ jobs:
     runs-on: *secret
     permissions: { contents: read }
     outputs: { result: "${{ steps.e.outputs.result }}" }
-    env: { GITHUB_TOKEN: "${{ github.token }}", QUAY_USERNAME: "${{ secrets.QUAY_USERNAME }}", QUAY_PASSWORD: "${{ secrets.QUAY_PASSWORD }}",
+    env: { GITHUB_TOKEN: "${{ github.token }}", SDLC_CHECK: "${{ needs.check.outputs.result }}", QUAY_USERNAME: "${{ secrets.QUAY_USERNAME }}", QUAY_PASSWORD: "${{ secrets.QUAY_PASSWORD }}",
            RHSM_ACTIVATION_KEY: "${{ secrets.RHSM_ACTIVATION_KEY }}", RHSM_ORG_ID: "${{ secrets.RHSM_ORG_ID }}",
            REGISTRY_REDHAT_IO_USER: "${{ secrets.REGISTRY_REDHAT_IO_USER }}", REGISTRY_REDHAT_IO_PASSWORD: "${{ secrets.REGISTRY_REDHAT_IO_PASSWORD }}" }
     steps: *event
   write:  # the Ashigaru App key, no model: verifies and tags a release merge once image and boot pass; comments, labels, PRs, leased pushes
     needs: [check, ai, image, boot]
     if: >-
-      always() && !cancelled() && !inputs.digest
+      always() && !cancelled() && !inputs.digest && !inputs.promote_tag
       && (github.event_name == 'pull_request_target' || github.event_name == 'issues'
           || needs.check.result == 'success' && (github.event_name == 'workflow_dispatch' || fromJSON(needs.check.outputs.result || '{}').write)
              && (!fromJSON(needs.check.outputs.result || '{}').release
@@ -84,7 +93,7 @@ jobs:
     permissions: { contents: read }
     env: { GITHUB_TOKEN: "${{ github.token }}", SDLC_IMAGE_RESULT: "${{ needs.image.outputs.result }}" }
     steps: *event
-  promote:  # the cosign key: signs, attests and moves tags on a digest it did not build; idempotent; version only from write
+  promote:  # the cosign key: signs, attests and moves tags on a digest it did not build; idempotent; version only from write or promote_tag
     needs: [check, image, boot, write]
     if: >-
       always() && !cancelled() && needs.image.result == 'success' && github.event_name != 'pull_request'
@@ -125,7 +134,7 @@ jobs:
     permissions: { contents: write, pages: write }
     env: { GITHUB_TOKEN: "${{ github.token }}", SDLC_PAGES_GPG_KEY: "${{ secrets.PACKAGES_GPG_KEY }}" }
     steps: *event
-  gate:  # required: guard, review done on this head, every finding answered; no secret. A collaborator's reply re-runs it where it counts
+  gate:  # required: guard, review done on this head, every finding answered, a fenced Scott rule approved; no secret. A collaborator's reply re-runs it where it counts
     name: sdlc / gate (${{ github.event_name }})  # required as "(pull_request_target)"
     needs: [ai, write]
     if: >-
@@ -140,7 +149,7 @@ jobs:
     if: >-
       github.repository == 'crunchtools/constitution'
       && (github.event.schedule == '17 6 * * 1'
-          || github.event_name == 'workflow_dispatch' && !inputs.version && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+          || github.event_name == 'workflow_dispatch' && !inputs.version && !inputs.promote_tag && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     concurrency: { group: renovate, queue: max }
     timeout-minutes: 55  # the minted token lives an hour
     runs-on: *secret
