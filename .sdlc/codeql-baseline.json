@@ -13,13 +13,13 @@
   },
   {
     "rule": "py/full-ssrf",
-    "path": "social_plugin.py",
+    "path": "social_plugin/page.py",
     "fingerprint": "39b1c8166870be10:1",
-    "justification": "Not fixed by #220, and a scanner limitation rather than a defect. _get_following_redirects (social_plugin.py) calls plugin_common.check_destination on the URL before every hop, including the first, and fetches through session_for, which pins require_public_peer against DNS rebinding. CodeQL cannot see through the helper. #224 expected this entry to be stale; CodeQL still reports it."
+    "justification": "Not fixed by #220, and a scanner limitation rather than a defect. _get_following_redirects (social_plugin/page.py) calls plugin_common.check_destination on the URL before every hop, including the first, and fetches through session_for, which pins require_public_peer against DNS rebinding. CodeQL cannot see through the helper. #224 expected this entry to be stale; CodeQL still reports it."
   },
   {
     "rule": "py/partial-ssrf",
-    "path": "social_plugin.py",
+    "path": "social_plugin/postiz.py",
     "fingerprint": "dad75b7124c17431:1",
     "justification": "Scanner limitation. Requests go through plugin_common.check_destination (rejects non-http(s) and non-public hosts, supports an operator allowlist) with require_public_peer against DNS rebinding; _get_following_redirects re-checks it on every redirect hop. CodeQL cannot see through the helper."
   }

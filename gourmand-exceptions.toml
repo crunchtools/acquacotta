@@ -274,9 +274,15 @@ classification = "by_design"
 
 [[exceptions]]
 check = "copy_paste_detection"
-path = "social_plugin.py"
+path = "social_plugin/config.py"
 justification = "validate_config and travel_plugin.clean_trip are both payload validators: a type check, then per-field checks that raise ValueError. The fields and rules differ; the shared part is the shape of validating one dict, as with checklists_plugin._clean_template."
 classification = "by_design"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "routes/mcp.py"
+justification = "_mint_mcp_token and social_plugin's _postiz_request share only a run of guard clauses (check, return or raise) before their one call. One mints an MCP token from a signed-in request, the other sends a request to Postiz; there is no shared logic to extract. social_plugin.py's exception covered the pair until that file became a package."
+classification = "gourmand_bug"
 
 [[exceptions]]
 check = "copy_paste_detection"
@@ -298,7 +304,7 @@ classification = "gourmand_bug"
 
 [[exceptions]]
 check = "hidden_env_config"
-path = "travel_plugin.py"
+path = "travel_plugin/rates.py"
 justification = "TRAVEL_SAMPLE_FILE and TRAVEL_RATES_FILE are documented in acquacotta.env.example as dev-server-only inputs. FLASK_ENV is documented in CLAUDE.md as above; here it keeps a dev server from calling the ECB, because a dev site reaches nothing outside itself (constitution K5)."
 classification = "by_design"
 
