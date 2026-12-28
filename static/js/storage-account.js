@@ -8,6 +8,7 @@
     'use strict';
 
     const parts = global.StorageParts;
+    const Storage = parts.api;
     const {
         PENDING_AUTH_KEY, STORES, STORE_SCHEMA, LOCATION_FIELDS, firstLoads, heldEdits,
         SYNCED_KINDS, state, openDatabase, getAllFromStore, getFromStore, putInStore, bulkPut,
