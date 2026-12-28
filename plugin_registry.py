@@ -45,7 +45,7 @@ _active_storage = None
 def _require_local_stores(plugin_id, metadata):
     """A tab renders from the browser's IndexedDB copy first (offline-first), so a
     plugin with one must name the stores that hold it (STORE_SCHEMA in
-    static/js/storage.js)."""
+    static/js/storage-db.js)."""
     if metadata.get("has_tab") and not metadata.get("local_stores"):
         raise ValueError(f"Plugin '{plugin_id}' has a tab but declares no local_stores")
 
@@ -55,7 +55,7 @@ def register(plugin_type, plugin_id, module, metadata):
 
     A plugin whose metadata sets ``has_tab`` must also list ``local_stores``: the
     IndexedDB stores its tab renders from, each a ``STORE_SCHEMA`` entry in
-    static/js/storage.js. Raises ValueError otherwise.
+    static/js/storage-db.js. Raises ValueError otherwise.
     """
     if plugin_type not in PLUGIN_TYPES:
         raise ValueError(f"Unknown plugin type: {plugin_type}")

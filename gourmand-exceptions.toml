@@ -31,14 +31,26 @@ classification = "by_design"
 
 [[exceptions]]
 check = "verbose_comments"
-path = "static/js/storage.js"
+path = "static/js/storage-account.js"
+justification = "Comments document IndexedDB operations and sync logic"
+classification = "by_design"
+
+[[exceptions]]
+check = "verbose_comments"
+path = "static/js/storage-migrate.js"
+justification = "Comments document IndexedDB operations and sync logic"
+classification = "by_design"
+
+[[exceptions]]
+check = "verbose_comments"
+path = "static/js/storage-sheets.js"
 justification = "Comments document IndexedDB operations and sync logic"
 classification = "by_design"
 
 [[exceptions]]
 check = "single_use_helpers"
-path = "static/js/storage.js"
-justification = "Functions like loadCredentials, calculateReportStats, syncOperationToSheets are distinct domain operations, not fake modularity"
+path = "static/js/storage-fetch.js"
+justification = "pluginFetch is a distinct request path (credentials without a storage location), not fake modularity"
 classification = "by_design"
 
 [[exceptions]]
@@ -55,8 +67,8 @@ classification = "gourmand_bug"
 
 [[exceptions]]
 check = "deferred_work"
-path = "static/js/storage.js"
-justification = "storage.js implements the Todos feature — 'Todo' in section headers, variable names, and store references are domain terms, not deferred work markers"
+path = "static/js/storage-todos.js"
+justification = "This file implements the Todos feature — 'Todo' in section headers, variable names, and store references are domain terms, not deferred work markers"
 classification = "gourmand_bug"
 
 [[exceptions]]
@@ -169,8 +181,32 @@ classification = "gourmand_bug"
 
 [[exceptions]]
 check = "redundant_error_handling"
-path = "static/js/storage.js"
-justification = "loadCredentials (falls through to return null on failure — the caller already treats null as \"not logged in\"), auto-provision inside checkAuthStatus (leaves `provisioned` false so the caller's existing not-provisioned branch runs), the bidirectional-sync-on-init handler (its finally block resets the in-progress flag so the next call can retry), and syncTodosToCloud (the catch keeps the todo sync pending and schedules a retry, so the auto-refresh poll cannot reconcile away unsynced edits) all have real recovery behavior beyond the catch body itself. The check only inspects the catch block in isolation and can't see the surrounding return/conditional/finally that provides the actual handling."
+path = "static/js/storage-account.js"
+justification = "Each catch degrades on purpose: a refused localStorage or sessionStorage is non-fatal, a failed push for the last account leaves its queue for the caller to report, a failed auto-provision leaves `provisioned` false so the not-provisioned branch runs, and the start-up sync resets its in-progress flag in finally so the next call can retry. The check only sees the catch block, not the code around it."
+classification = "by_design"
+
+[[exceptions]]
+check = "redundant_error_handling"
+path = "static/js/storage-db.js"
+justification = "The move of Social's old localStorage copies is best effort: a copy that can't be read or removed must not abort the schema upgrade."
+classification = "by_design"
+
+[[exceptions]]
+check = "redundant_error_handling"
+path = "static/js/storage-fetch.js"
+justification = "loadCredentials falls through to return null on failure, which the caller already treats as \"not logged in\"."
+classification = "by_design"
+
+[[exceptions]]
+check = "redundant_error_handling"
+path = "static/js/storage-tickets.js"
+justification = "onFresh is the caller's repaint of a refreshed copy; the cached value was already returned, so a repaint that throws must not reject the read."
+classification = "by_design"
+
+[[exceptions]]
+check = "redundant_error_handling"
+path = "static/js/storage-travel.js"
+justification = "The writer id falls back to a fresh one when sessionStorage is refused; the catch only records why."
 classification = "by_design"
 
 [[exceptions]]

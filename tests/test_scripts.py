@@ -24,12 +24,15 @@ def test_every_script_is_loaded_once():
 def test_load_order():
     """Shared code first, startup last, and the focus wrappers after what they wrap."""
     assert LOADED.index("utils.js") < LOADED.index("storage.js") < LOADED.index("core.js") < LOADED.index("router.js")
+    storage = [n for n in LOADED if n.startswith("storage")]
+    assert (storage[0], storage[-1]) == ("storage-db.js", "storage.js")
+    assert LOADED[LOADED.index("storage-db.js") : LOADED.index("storage.js") + 1] == storage
     for name in ("timer.js", "history.js"):
         assert LOADED.index("router.js") < LOADED.index(name) < LOADED.index("a11y.js")
     assert LOADED[-1] == "boot.js"
 
 
-@pytest.mark.parametrize("name", [n for n in LOADED if n != "storage.js"])
+@pytest.mark.parametrize("name", LOADED)
 def test_script_stays_small(name):
     assert len((JS_DIR / name).read_text().splitlines()) <= MAX_LINES
 

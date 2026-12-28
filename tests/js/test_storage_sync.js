@@ -13,10 +13,13 @@ const assert = require('assert/strict');
 const puppeteer = require('puppeteer');
 
 const ROOT = path.resolve(__dirname, '..', '..');
+// The storage scripts, in the order index.html loads them
+const STORAGE_SCRIPTS = fs.readFileSync(path.join(ROOT, 'templates', 'index.html'), 'utf8')
+    .match(/js\/storage[\w-]*\.js/g).map(name => `/static/${name}`);
+const SCRIPTS = ['/static/js/utils.js', ...STORAGE_SCRIPTS];
 const PAGE = `<!DOCTYPE html><html><body>
 <script src="/stubs.js"></script>
-<script src="/static/js/utils.js"></script>
-<script src="/static/js/storage.js"></script>
+${SCRIPTS.map(src => `<script src="${src}"></script>`).join('\n')}
 </body></html>`;
 
 const SYNC = 'POST /api/todos/sync';
@@ -1215,6 +1218,61 @@ test("Social's localStorage copy moves into IndexedDB on upgrade", async ({ page
     assert.equal(await page.evaluate(() => localStorage.getItem('acquacotta_social_selection')), null);
 });
 
+// Smoke tests for the storage files the sync tests above never reach
+const POMO = {
+    id: 'p1', name: 'say "hi"', type: 'Work', duration_minutes: 25,
+    start_time: '2026-01-05T10:00:00.000Z', end_time: '2026-01-05T10:25:00.000Z',
+};
+
+test('smoke: pomodoros, settings and reports read back what was saved', async ({ page }) => {
+    const seen = await page.evaluate(async pomo => {
+        __net.respond('POST /api/sheets/pomodoros', 200, {});
+        __net.respond('POST /api/sheets/settings', 200, {});
+        await Storage.createManualPomodoro(pomo);
+        await Storage.syncToSheets();  // let its push finish before the edit
+        await Storage.updatePomodoro(pomo.id, { ...pomo, notes: 'edited' });
+        await Storage.saveSettings({ smoke_setting: 7 });
+        const page1 = await Storage.getPomodorosPage(10);
+        const report = await Storage.getReport('day', '2026-01-05', 'UTC');
+        const settings = await Storage.getSettings();
+        await Storage.deletePomodoro(pomo.id);
+        return { page1, report, settings, left: await Storage.getLocalPomodoroCount() };
+    }, POMO);
+    assert.deepEqual(seen.page1.pomodoros.map(p => [p.id, p.notes]), [['p1', 'edited']]);
+    assert.equal(seen.report.total_minutes, 25);
+    assert.equal(seen.settings.smoke_setting, 7);
+    assert.ok(Object.keys(seen.settings).length > 2, 'the defaults fill in what was never saved');
+    assert.equal(seen.left, 0);
+});
+
+test('smoke: old localStorage data moves in, exports as CSV, uploads and clears', async ({ page }) => {
+    const seen = await page.evaluate(async pomo => {
+        __net.respond('POST /api/sheets/pomodoros/batch', 200, { count: 1 });
+        localStorage.setItem('acquacotta_pomodoros', JSON.stringify([pomo]));
+        const moved = await Storage.migrateFromLocalStorage();
+        const csv = await Storage.exportCSV();
+        const uploaded = await Storage.migrateLocalToBackend();
+        const cleared = await Storage.clearAllData();
+        return { moved, csv, uploaded, cleared, left: await Storage.getLocalPomodoroCount() };
+    }, POMO);
+    assert.deepEqual(seen.moved, { migrated: 1 });
+    assert.match(seen.csv.split('\n')[1], /^"p1","say ""hi""","Work",/);
+    assert.deepEqual(seen.uploaded, { migrated: 1, skipped: 0 });
+    assert.equal(seen.cleared, true);
+    assert.equal(seen.left, 0);
+});
+
+test('smoke: Social calls return the answer, and the server\'s message on an error', async ({ page }) => {
+    const seen = await page.evaluate(async () => {
+        __net.respond('GET /api/social/config', 200, { configured: true });
+        __net.respond('GET /api/social/integrations', 502, { error: 'Postiz is down' });
+        const config = await Storage.getSocialConfig();
+        const error = await Storage.getSocialIntegrations().then(() => null, e => e.message);
+        return { config, error };
+    });
+    assert.deepEqual(seen, { config: { configured: true }, error: 'Postiz is down' });
+});
+
 (async () => {
     const send = (res, type, body) => { res.writeHead(200, { 'Content-Type': type }); res.end(body); };
     const server = http.createServer((req, res) => {
@@ -1225,7 +1283,7 @@ test("Social's localStorage copy moves into IndexedDB on upgrade", async ({ page
         if (url.pathname === '/stubs.js') {
             return send(res, 'text/javascript', fs.readFileSync(path.join(__dirname, 'storage_harness', 'stubs.js')));
         }
-        if (['/static/js/utils.js', '/static/js/storage.js'].includes(url.pathname)) {
+        if (SCRIPTS.includes(url.pathname)) {
             return send(res, 'text/javascript', fs.readFileSync(path.join(ROOT, url.pathname)));
         }
         res.writeHead(404);

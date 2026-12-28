@@ -1,7 +1,7 @@
 """Plugins keep their data in the browser's IndexedDB, and the framework enforces it.
 
 A plugin with a tab names its stores in PLUGIN_METADATA["local_stores"]; register()
-refuses one that names none, and every name must be a store storage.js creates.
+refuses one that names none, and every name must be a store storage-db.js creates.
 """
 
 import re
@@ -15,15 +15,15 @@ import app
 plugin_registry = app.plugin_registry  # imported via app, which registers every plugin
 
 ROOT = Path(__file__).resolve().parent.parent
-STORAGE_JS = (ROOT / "static" / "js" / "storage.js").read_text()
-# storage.js owns the device's storage, its old localStorage copies included.
+STORAGE_JS = (ROOT / "static" / "js" / "storage-db.js").read_text()
+# The storage scripts own the device's storage, its old localStorage copies included.
 PAGE_FILES = [ROOT / "templates" / "index.html"] + sorted(
-    p for p in (ROOT / "static" / "js").glob("*.js") if p.name != "storage.js"
+    p for p in (ROOT / "static" / "js").glob("*.js") if not p.name.startswith("storage")
 )
 
 
 def _schema_stores():
-    """Store names in storage.js's STORE_SCHEMA, resolved through the STORES map."""
+    """Store names in storage-db.js's STORE_SCHEMA, resolved through the STORES map."""
     stores_block = re.search(r"const STORES = \{(.*?)\};", STORAGE_JS, re.S).group(1)
     names = dict(re.findall(r"(\w+):\s*'([^']+)'", stores_block))
     schema_block = re.search(r"const STORE_SCHEMA = \[(.*?)\n    \];", STORAGE_JS, re.S).group(1)
@@ -42,7 +42,7 @@ def test_tab_plugin_stores_exist_in_indexeddb(plugin):
     declared = plugin.get("local_stores") or []
     assert declared, f"{plugin['id']} has a tab but no local_stores"
     missing = set(declared) - _schema_stores()
-    assert not missing, f"{plugin['id']} names stores storage.js never creates: {sorted(missing)}"
+    assert not missing, f"{plugin['id']} names stores storage-db.js never creates: {sorted(missing)}"
 
 
 def test_register_refuses_a_tab_without_local_stores():

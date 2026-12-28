@@ -206,7 +206,8 @@ Duplicates are prevented at multiple layers:
 
 | File | Purpose |
 |------|---------|
-| `static/js/storage.js` | IndexedDB operations, sync logic, Storage API |
+| `static/js/storage.js` | Publishes the Storage API, assembled from the files below |
+| `static/js/storage-*.js` | IndexedDB operations and sync logic, one file per area; `storage-db.js` holds the store schema |
 | `app.py` | Flask server, OAuth flow, Sheets API proxy |
 | `sheets_storage.py` | Google Sheets CRUD operations |
 | `templates/index.html` | The single-page app's markup |
