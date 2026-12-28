@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.43.2] - 2026-12-28
+
+### Changed
+
+- CI now pins the 0.35.2 sdlc-bootstrap image, which carries the Hummingbird mirror-lag fix.
+- CI matches the sdlc template again: the image build sees the check result, a promote_tag dispatch republishes an existing release, and check can look up the PR a push merged.
+- The main page's styles now live in small files by area under `static/css/` instead of one block inside `templates/index.html`. Nothing looks or behaves differently.
+
 ## [2.43.1] - 2026-12-14
 
 ### Security
