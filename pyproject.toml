@@ -26,7 +26,7 @@ filterwarnings = [
 ]
 
 [tool.coverage.run]
-source = ["app", "sheets_storage"]
+source = ["app", "routes", "sheets_storage"]
 omit = ["tests/*"]
 
 [tool.coverage.report]
@@ -70,7 +70,7 @@ max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["PLR2004"]  # Magic values acceptable in test assertions
-"app.py" = ["PLR0915", "PLR0911"]  # auth_callback / token-mint routes are guard-clause heavy by nature
+"routes/*.py" = ["PLR0915", "PLR0911"]  # auth_callback / token-mint routes are guard-clause heavy by nature
 # MCP tool + storage functions expose many named parameters that agents pass by
 # name; bundling them into an object would obscure the tool schema, so PLR0913
 # and PLR0917 are accepted here (PLR0917 left preview in ruff 0.16 and started
