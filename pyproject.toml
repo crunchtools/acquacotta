@@ -1,6 +1,6 @@
 [project]
 name = "acquacotta"
-version = "2.43.3"
+version = "2.43.4"
 description = "Pomodoro time tracking web application"
 requires-python = ">=3.10"
 
