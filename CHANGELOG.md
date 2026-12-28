@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.43.4] - 2026-12-28
+
+### Changed
+
+- The browser storage code is split by area into the `static/js/storage-*.js` files, loaded in order before `storage.js`, which publishes the same `Storage` API as before.
+
 ## [2.43.3] - 2026-12-28
 
 ### Security
