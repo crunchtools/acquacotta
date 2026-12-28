@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.43.6] - 2026-12-28
+
+### Changed
+
+- The Travel and Social Share plugins are now folders, `travel_plugin/` and `social_plugin/`, with one file per area such as history, exchange rates, drafting and scheduling. Every address, tool and stored file is the same.
+
 ## [2.43.5] - 2026-12-28
 
 ### Changed
