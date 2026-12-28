@@ -1,0 +1,141 @@
+/* Weekly Overview */
+.weekly-overview {
+    margin-top: 2rem;
+    padding: 1rem;
+    background: var(--bg-secondary);
+    border-radius: 8px;
+}
+.week-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+.week-day {
+    background: var(--bg-primary);
+    border-radius: 6px;
+    padding: 0.5rem;
+    min-height: 120px;
+    min-width: 0;  /* Prevent grid blowout from long content */
+    overflow: hidden;
+}
+.week-day-header {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-align: center;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--bg-tertiary);
+    margin-bottom: 0.5rem;
+    position: relative;
+    cursor: pointer;
+}
+.week-day-header.today {
+    color: var(--accent);
+}
+.week-day-count {
+    display: none;
+}
+.week-day-section {
+    margin-bottom: 0.5rem;
+}
+.week-day-section-label {
+    font-size: 0.625rem;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    margin-bottom: 0.25rem;
+    position: relative;
+    cursor: pointer;
+    display: inline-block;
+    padding-right: 18px;
+}
+.week-day-section-label:hover {
+    color: var(--text-primary);
+}
+.week-section-add-btn {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 14px;
+    height: 14px;
+    border: none;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: bold;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    line-height: 1;
+    background: #22c55e;
+    color: white;
+}
+.week-day-section-label:hover .week-section-add-btn {
+    display: flex;
+}
+.week-section-add-btn:hover {
+    opacity: 0.8;
+}
+.week-pomo {
+    font-size: 0.625rem;
+    padding: 0.2rem 0.4rem;
+    border-radius: 3px;
+    margin-bottom: 0.15rem;
+    position: relative;
+    cursor: pointer;
+    display: flex;
+    white-space: nowrap;
+}
+.week-pomo-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+}
+.week-pomo-count {
+    flex-shrink: 0;
+}
+.week-pomo:hover {
+    z-index: 10;
+}
+.week-pomo:hover .week-pomo-name {
+    overflow: visible;
+}
+.week-pomo-controls {
+    display: none;
+    position: absolute;
+    right: -2px;
+    top: 50%;
+    transform: translateY(-50%);
+    gap: 2px;
+    z-index: 20;
+}
+.week-pomo:hover .week-pomo-controls {
+    display: flex;
+}
+.week-pomo-btn {
+    width: 16px;
+    height: 16px;
+    border: none;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: bold;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    line-height: 1;
+}
+.week-pomo-btn.add {
+    background: #22c55e;
+    color: white;
+}
+.week-pomo-btn.remove {
+    background: #ef4444;
+    color: white;
+}
+.week-pomo-btn:hover {
+    opacity: 0.8;
+}

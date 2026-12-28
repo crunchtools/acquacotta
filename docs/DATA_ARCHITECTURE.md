@@ -210,6 +210,7 @@ Duplicates are prevented at multiple layers:
 | `app.py` | Flask server, OAuth flow, Sheets API proxy |
 | `sheets_storage.py` | Google Sheets CRUD operations |
 | `templates/index.html` | Single-page app with all UI logic |
+| `static/css/*.css` | The app's styles, one file per area, linked in cascade order |
 
 ### API Endpoints
 

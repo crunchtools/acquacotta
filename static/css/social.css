@@ -1,0 +1,88 @@
+/* Social Share */
+#social-text { width: 100%; resize: none; font-family: inherit; font-size: 1rem; line-height: 1.4; min-height: 6rem; }
+.social-card { display: flex; gap: 0.75rem; align-items: center; background: var(--bg-secondary); border-radius: 8px; padding: 0.5rem; margin-top: 0.5rem; }
+.social-card-thumb { width: 64px; height: 64px; border-radius: 6px; object-fit: cover; flex-shrink: 0; background: var(--bg-primary); }
+.social-card-body { flex: 1; min-width: 0; }
+.social-card-title { font-weight: 600; font-size: 0.9rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.social-card-site { color: var(--text-secondary); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.social-card-remove { background: none; border: none; color: var(--text-secondary); font-size: 1.25rem; padding: 0.5rem; cursor: pointer; align-self: flex-start; }
+.social-card.loading .social-card-thumb, .social-card.loading .social-card-title, .social-card.loading .social-card-site { background: var(--bg-primary); border-radius: 4px; color: transparent; }
+.social-card.loading .social-card-title { height: 1rem; width: 80%; margin-bottom: 0.4rem; }
+.social-card.loading .social-card-site { height: 0.75rem; width: 40%; }
+#social-view [hidden] { display: none !important; }
+.social-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 44px; margin-top: 0.5rem; }
+.social-ghost { background: none; border: 1px solid var(--bg-tertiary); border-radius: 8px; color: var(--text-primary); font-size: 0.875rem; min-height: 44px; padding: 0 0.875rem; cursor: pointer; }
+.social-ghost:disabled { color: var(--text-secondary); cursor: default; }
+.social-count { margin-left: auto; font-size: 0.8rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.social-count.warn { color: var(--warn); }
+.social-count.over { color: var(--accent); font-weight: 600; }
+.social-chips { display: flex; gap: 0.5rem; margin: 0.5rem 0; flex-wrap: wrap; }
+/* One channel glyph everywhere: filled = goes/went, outline = doesn't, ring = look at this one. */
+.social-chip { width: 44px; height: 44px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--bg-tertiary); background: transparent; color: var(--text-secondary); font-size: 0.95rem; font-weight: 700; cursor: pointer; padding: 0; flex-shrink: 0; }
+span.social-chip { display: inline-flex; align-items: center; justify-content: center; cursor: inherit; }
+.social-chip[aria-pressed="true"], .social-chip.on { border-color: var(--accent); background: var(--accent); color: #fff; }
+.social-chip.flag { box-shadow: 0 0 0 2px var(--warn); }
+.social-segment { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; height: 44px; box-sizing: border-box; background: var(--bg-secondary); border-radius: 8px; margin-bottom: 0.75rem; }
+.social-segment button { border: none; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 0.9rem; cursor: pointer; padding: 0; }
+.social-segment button[aria-checked="true"] { background: var(--bg-tertiary); color: var(--text-primary); font-weight: 600; }
+.social-when { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; padding: 0.375rem 1rem; margin-bottom: 0.5rem; background: var(--bg-secondary); border: none; border-radius: 8px; color: var(--text-primary); text-align: left; cursor: pointer; font-size: 0.95rem; }
+.social-when-caption { display: block; font-size: 0.75rem; color: var(--text-secondary); }
+.social-when-chevron { font-size: 1.25rem; color: var(--text-secondary); }
+#social-go { width: 100%; min-height: 48px; font-size: 1rem; }
+#social-go.done { background: var(--success); color: var(--bg-primary); }
+.social-status { min-height: 1.25rem; margin-top: 0.75rem; font-size: 0.875rem; color: var(--text-secondary); }
+.social-status.error { color: var(--accent); }
+.social-status a { color: var(--text-primary); }
+.social-status .primary { min-height: 44px; margin-left: 0.5rem; }
+dialog.social-sheet { margin: auto auto 0; width: 100%; max-width: 520px; max-height: 70vh; box-sizing: border-box; border: none; border-radius: 16px 16px 0 0; padding: 0.5rem 1rem calc(1rem + env(safe-area-inset-bottom)); background: var(--bg-secondary); color: var(--text-primary); }
+dialog.social-sheet[open] { display: flex; flex-direction: column; overflow: hidden; }
+#social-days { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+dialog.social-sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
+.social-sheet-handle { width: 36px; height: 4px; border-radius: 2px; background: var(--bg-tertiary); margin: 0 auto 0.75rem; }
+.social-sheet h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+.social-day { padding: 0.5rem 0; border-top: 1px solid var(--bg-tertiary); }
+/* Posts: Past | Upcoming, built from Compose's parts (segment, chips,
+   ghost buttons, status line). One row layout in both lists. */
+#social-posts-status { margin: 0 0 0.5rem; }
+#social-posts-status:empty { min-height: 0; margin: 0; }  /* reserve no line above the list */
+.social-status .social-ghost { min-height: 44px; margin-left: 0.5rem; }
+#social-posts { display: flex; flex-direction: column; gap: 0.5rem; }
+#social-posts-more { width: 100%; margin-top: 0.75rem; }
+.social-posts-end { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0.5rem; min-height: 44px; font-size: 0.85rem; color: var(--text-secondary); text-align: center; }
+.social-post { display: block; background: var(--bg-secondary); border-radius: 8px; color: var(--text-primary); font-size: 0.9rem; }
+.social-post.skeleton { background: var(--bg-tertiary); min-height: 145px; }
+.social-post > summary { list-style: none; cursor: pointer; min-height: 44px; box-sizing: border-box; padding: 0.75rem; }
+.social-post > summary::-webkit-details-marker { display: none; }
+.social-post > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+.social-post-meta { display: flex; align-items: center; gap: 0.5rem; min-height: 24px; font-size: 0.8rem; color: var(--text-secondary); }
+.social-post-time { font-variant-numeric: tabular-nums; }
+.social-post-time.today { color: var(--text-primary); font-weight: 600; }
+.social-post-versions { white-space: nowrap; }
+.social-post-caret { margin-left: auto; width: 16px; text-align: center; color: var(--text-secondary); transition: transform 0.15s; }
+.social-post[open] .social-post-caret { transform: rotate(180deg); }
+.social-post[open] .social-post-text, .social-post[open] > summary .social-chips { display: none; }
+.social-post-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.3; }
+.social-post-state { color: var(--text-secondary); }
+.social-post-state.state-error { color: var(--accent); font-weight: 600; }
+.social-post-state.state-late { color: var(--warn); font-weight: 600; }
+.social-post-body { padding: 0 0.75rem 0.75rem; }
+.social-post-version + .social-post-version { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--bg-tertiary); }
+.social-post-version-cap { font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 0.25rem; }
+.social-post-full { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; margin-bottom: 0.5rem; }
+.social-post-ch { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; margin-top: 0.5rem; font-size: 0.85rem; }
+.social-post-ch-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.social-post-ch a { display: inline-flex; align-items: center; min-height: 44px; color: var(--text-primary); white-space: nowrap; }
+.social-post-foot { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+.social-post-foot .social-postiz-link { margin-left: auto; }
+a.social-postiz-link { display: inline-flex; align-items: center; text-decoration: none; }
+.social-day-label { font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 0.375rem; }
+.social-day-slots { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.social-slot { min-width: 88px; height: 44px; padding: 0 0.75rem; border: 1px solid var(--bg-tertiary); border-radius: 8px; background: transparent; color: var(--text-primary); font-size: 0.9rem; cursor: pointer; font-variant-numeric: tabular-nums; }
+.social-slot[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
+.social-slot.skeleton { background: var(--bg-tertiary); border-color: transparent; color: transparent; cursor: default; }
+.social-day-none { font-size: 0.85rem; color: var(--text-secondary); line-height: 44px; }
+.social-sheet-foot { display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 0.75rem; }
+.social-exact { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+.social-exact input { flex: 1; min-width: 0; min-height: 44px; }
+.social-exact button { white-space: nowrap; min-height: 44px; }
+.social-default-channels label { display: block; cursor: pointer; margin: 0.25rem 0; }

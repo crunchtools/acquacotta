@@ -1,0 +1,66 @@
+/* Timer */
+.timer-container { text-align: center; padding: 1rem; }
+.timer-display { position: relative; width: 280px; height: 280px; margin: 0 auto 1rem; cursor: grab; touch-action: none; }
+.timer-ring {
+    transform: rotate(-90deg);
+    touch-action: none;
+    cursor: grab;
+    user-select: none;
+}
+.timer-ring-bg { fill: none; stroke: var(--bg-tertiary); stroke-width: 8; }
+.timer-ring-progress {
+    fill: none; stroke: var(--accent); stroke-width: 8;
+    stroke-linecap: butt;
+}
+.timer-ring-progress.break { stroke: var(--success); }
+#timer-end-cap.break { fill: var(--success); }
+.timer-ticks { pointer-events: none; }
+.timer-text {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%); text-align: center;
+    pointer-events: none;
+}
+.timer-time { font-size: 3.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.timer-status { color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.1em; }
+.timer-controls { display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap; }
+.timer-controls button { width: 70px; height: 40px; padding: 0; text-align: center; font-size: 0.875rem; }
+#btn-pip {
+    width: 40px; height: 40px; padding: 0; display: none;
+    align-items: center; justify-content: center;
+    background: transparent; border: 1px solid var(--bg-tertiary);
+    border-radius: 8px; cursor: pointer; color: var(--text-secondary);
+    margin-left: auto; transition: opacity 0.2s, background 0.2s;
+}
+#btn-pip:hover { opacity: 1; border-color: var(--text-secondary); color: var(--text-primary); }
+#btn-pip.active { background: var(--accent); border-color: var(--accent); color: white; opacity: 1; }
+.duration-presets { display: flex; gap: 0.5rem; justify-content: center; margin-bottom: 0.5rem; }
+.duration-presets button {
+    min-width: 60px; height: 44px; padding: 0.5rem 0.75rem; border: 2px solid var(--bg-tertiary); border-radius: 8px;
+    background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 0.875rem; font-weight: 500;
+    transition: all 0.2s;
+}
+.duration-presets button:hover { border-color: var(--accent); color: var(--text-primary); }
+.duration-presets button.active { border-color: var(--accent); background: var(--accent); color: white; }
+
+/* Break Info */
+.break-info { text-align: center; color: var(--text-secondary); font-size: 0.75rem; margin-top: 0.5rem; margin-bottom: 0.75rem; }
+.break-progress-bar {
+    display: flex; gap: 6px; justify-content: center; align-items: center; margin-bottom: 0.25rem;
+}
+.break-progress-bar .segment {
+    width: 24px; height: 8px; border-radius: 4px; background: var(--bg-tertiary);
+    transition: background 0.2s; cursor: pointer;
+}
+.break-progress-bar .segment:hover { background: var(--text-secondary); }
+.break-progress-bar .segment.filled { background: var(--accent); }
+.break-progress-bar .segment.current { background: var(--accent); }
+
+/* Break Presets */
+.break-presets { display: flex; gap: 0.5rem; justify-content: center; margin-bottom: 0.25rem; }
+.break-presets button {
+    min-width: 60px; height: 44px; padding: 0.5rem 0.75rem; border: 2px solid var(--bg-tertiary); border-radius: 8px;
+    background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 0.875rem; font-weight: 500;
+    transition: all 0.2s;
+}
+.break-presets button:hover { border-color: var(--success); color: var(--text-primary); }
+.break-presets button.active { border-color: var(--success); background: var(--success); color: white; }

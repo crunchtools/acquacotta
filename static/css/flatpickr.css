@@ -1,0 +1,32 @@
+/* Flatpickr dark theme customizations */
+.flatpickr-calendar {
+    background: var(--bg-secondary);
+    border: 1px solid var(--bg-tertiary);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+}
+.flatpickr-calendar.arrowTop:after { border-bottom-color: var(--bg-secondary); }
+.flatpickr-calendar.arrowBottom:after { border-top-color: var(--bg-secondary); }
+.flatpickr-months .flatpickr-month { background: var(--bg-secondary); color: var(--text-primary); }
+.flatpickr-current-month .flatpickr-monthDropdown-months { background: var(--bg-secondary); color: var(--text-primary); }
+.flatpickr-current-month input.cur-year { color: var(--text-primary); }
+.flatpickr-months .flatpickr-prev-month, .flatpickr-months .flatpickr-next-month { color: var(--text-primary); fill: var(--text-primary); }
+.flatpickr-months .flatpickr-prev-month:hover, .flatpickr-months .flatpickr-next-month:hover { color: var(--accent); }
+.flatpickr-months .flatpickr-prev-month:hover svg, .flatpickr-months .flatpickr-next-month:hover svg { fill: var(--accent); }
+span.flatpickr-weekday { color: var(--text-secondary); background: var(--bg-secondary); }
+.flatpickr-day { color: var(--text-primary); }
+.flatpickr-day:hover { background: var(--bg-tertiary); border-color: var(--bg-tertiary); }
+.flatpickr-day.today { border-color: var(--accent); }
+.flatpickr-day.selected { background: var(--accent); border-color: var(--accent); }
+.flatpickr-day.prevMonthDay, .flatpickr-day.nextMonthDay { color: var(--text-secondary); }
+/* Remove time picker highlighting */
+.flatpickr-time { background: var(--bg-secondary); }
+.flatpickr-time input { background: transparent; color: var(--text-primary); }
+.flatpickr-time input:hover,
+.flatpickr-time input:focus { background: transparent; box-shadow: none; }
+.flatpickr-time .numInputWrapper:hover { background: transparent; }
+.flatpickr-time .numInputWrapper span.arrowUp:after,
+.flatpickr-time .numInputWrapper span.arrowDown:after { border-bottom-color: var(--text-secondary); border-top-color: var(--text-secondary); }
+.flatpickr-time .numInputWrapper span:hover { background: transparent; }
+.flatpickr-am-pm { background: transparent; color: var(--text-primary); }
+.flatpickr-am-pm:hover, .flatpickr-am-pm:focus { background: transparent; }
+.flatpickr-time input::selection { background: transparent; }

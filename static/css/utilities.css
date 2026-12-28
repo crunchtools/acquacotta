@@ -1,0 +1,21 @@
+/* Skip navigation link */
+.skip-link {
+    position: absolute; top: -40px; left: 0; padding: 0.5rem 1rem;
+    background: var(--accent); color: white; z-index: 200;
+    text-decoration: none; font-weight: 600; border-radius: 0 0 8px 0;
+}
+.skip-link:focus { top: 0; }
+
+/* Screen-reader-only utility */
+.sr-only {
+    position: absolute; width: 1px; height: 1px;
+    padding: 0; margin: -1px; overflow: hidden;
+    clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+/* Deep links: "Copy link" sits at the start of a dialog's actions */
+.modal-actions .copy-link { margin-right: auto; }
+.route-notice {
+    position: fixed; left: 50%; bottom: calc(1.5rem + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    max-width: calc(100% - 2rem); padding: 0.625rem 1rem; border-radius: 8px; z-index: 200;
+    background: var(--bg-tertiary); color: var(--text-primary); font-size: 0.875rem;
+}
