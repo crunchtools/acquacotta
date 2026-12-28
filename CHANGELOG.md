@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.43.5] - 2026-12-28
+
+### Changed
+
+- The server's routes moved out of `app.py` into `routes/`, one file per area such as sign-in, storage, todos and travel. Every address and response is the same.
+
 ## [2.43.4] - 2026-12-28
 
 ### Changed
