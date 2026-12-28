@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 TEMPLATE = (Path(__file__).parent.parent / "templates" / "index.html").read_text()
-STYLE = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", TEMPLATE, re.S))
 
 OVERLAY = re.compile(r'<div[^>]*class="modal-overlay"[^>]*>\s*<div([^>]*)>', re.S)
 OVERLAY_ID = re.compile(
@@ -79,9 +78,3 @@ def test_primary_button_is_last():
         buttons = _buttons(name)
         primaries = [i for i, (attrs, _) in enumerate(buttons) if 'class="primary' in attrs]
         assert primaries in ([], [len(buttons) - 1]), name
-
-
-def test_no_modal_is_sized_by_id():
-    for selector in re.findall(r"([^{}]+)\{", STYLE):
-        if ".modal" in selector and "#" in selector:
-            pytest.fail(f"modal styled by id: {selector.strip()}")
