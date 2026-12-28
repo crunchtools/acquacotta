@@ -1,0 +1,89 @@
+/* Theme colours, page shell, navigation, cards, buttons and form controls. */
+:root {
+    --bg-primary: #1a1a2e;
+    --bg-secondary: #16213e;
+    --bg-tertiary: #0f3460;
+    --text-primary: #eaeaea;
+    --text-secondary: #b0b0b0;
+    --accent: #e94560;
+    --accent-hover: #ff6b6b;
+    --success: #4ecca3;
+    --warn: #ffb020;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    min-height: 100vh;
+}
+.container { max-width: 1200px; margin: 0 auto; padding: 0.5rem 1rem 0.25rem 1rem; }
+.timer-row {
+    display: flex;
+    gap: 1.5rem;
+    align-items: stretch;
+}
+.timer-row .weekly-overview {
+    flex: 1;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+}
+.timer-row .weekly-overview .week-chart-container {
+    flex: 1;
+    min-height: 200px;
+}
+.timer-row .timer-container {
+    flex: 0 0 320px;
+}
+.timer-details {
+    margin-bottom: 0.5rem;
+    padding: 0.5rem;
+    background: var(--bg-primary);
+    border-radius: 8px;
+}
+.timer-details input,
+.timer-details select,
+.timer-details textarea {
+    font-size: 0.875rem;
+}
+nav {
+    display: flex; gap: 0.5rem;
+    background: var(--bg-secondary);
+    padding: 0.5rem; border-radius: 8px; margin-bottom: 0.5rem;
+}
+nav button {
+    flex: 1; padding: 0.75rem; border: none; border-radius: 8px;
+    background: transparent; color: var(--text-secondary);
+    cursor: pointer; font-size: 1rem;
+}
+nav button:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+nav button.active { background: var(--accent); color: white; }
+.view { display: none; }
+.view.active { display: block; }
+.card {
+    background: var(--bg-secondary);
+    border-radius: 8px; padding: 1rem; margin-bottom: 0.75rem;
+}
+button.primary {
+    background: var(--accent); color: white; border: none;
+    padding: 0.75rem 1.5rem; border-radius: 8px; cursor: pointer;
+    font-size: 1rem;
+}
+button.primary:hover { background: var(--accent-hover); }
+button.secondary {
+    background: var(--bg-tertiary); color: var(--text-primary);
+    border: none; padding: 0.75rem 1.5rem; border-radius: 8px; cursor: pointer;
+}
+input, select, textarea {
+    background: var(--bg-primary); border: 1px solid var(--bg-tertiary);
+    border-radius: 8px; color: var(--text-primary);
+    padding: 0.75rem; font-size: 1rem; width: 100%;
+}
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+label { display: block; margin-bottom: 0.5rem; color: var(--text-secondary); font-size: 0.875rem; }
+.form-group { margin-bottom: 1rem; }
+h2 { margin-bottom: 1rem; }
+h3 { font-size: 1rem; color: var(--text-secondary); margin-bottom: 0.5rem; }

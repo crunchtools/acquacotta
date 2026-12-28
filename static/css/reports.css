@@ -1,0 +1,39 @@
+/* History and reports. */
+/* History */
+.pomodoro-item {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 1rem; background: var(--bg-secondary); border-radius: 8px; margin-bottom: 0.5rem;
+    transition: box-shadow 0.3s ease, background 0.3s ease;
+    cursor: pointer;
+}
+.pomodoro-item:hover {
+    background: var(--bg-tertiary);
+}
+.pomodoro-item.highlighted {
+    box-shadow: 0 0 0 2px var(--accent), 0 0 20px rgba(233, 69, 96, 0.3);
+    background: var(--bg-tertiary);
+}
+.pomodoro-name { font-weight: 500; }
+.pomodoro-type {
+    display: inline-block; font-size: 0.75rem; padding: 0.25rem 0.5rem;
+    border-radius: 4px; margin-left: 0.5rem;
+}
+.pomodoro-meta { font-size: 0.875rem; color: var(--text-secondary); margin-top: 0.25rem; }
+.pomodoro-actions { display: flex; align-items: center; gap: 0.25rem; }
+.pomodoro-actions button {
+    background: none; border: none; color: var(--text-secondary);
+    cursor: pointer; padding: 0.5rem; font-size: 1rem;
+}
+.pomodoro-actions button:hover { color: var(--text-primary); }
+.empty { text-align: center; padding: 3rem; color: var(--text-secondary); }
+
+/* Reports */
+.summary-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 1rem; }
+.summary-card { text-align: center; padding: 1.5rem 1rem; }
+.summary-value { display: block; font-size: 2rem; font-weight: 700; color: var(--accent); }
+.summary-label { font-size: 0.875rem; color: var(--text-secondary); }
+.period-nav { display: flex; align-items: center; justify-content: center; gap: 1rem; margin-bottom: 1rem; }
+.period-selector { display: flex; gap: 0.5rem; background: var(--bg-secondary); padding: 0.25rem; border-radius: 8px; margin-bottom: 1rem; }
+.period-selector button { flex: 1; padding: 0.5rem; background: transparent; border: none; color: var(--text-secondary); cursor: pointer; border-radius: 6px; }
+.period-selector button.active { background: var(--bg-tertiary); color: var(--text-primary); }
+.chart-container { height: 250px; margin-bottom: 1rem; }

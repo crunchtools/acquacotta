@@ -1,0 +1,56 @@
+/* Modal */
+.modal-overlay {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.7); align-items: center; justify-content: center; z-index: 100;
+}
+.modal-overlay.active { display: flex; }
+/* The page behind an open modal does not scroll */
+body:has(.modal-overlay.active) { overflow: hidden; }
+/* One modal component for every view and plugin. A record modal (viewing or
+   editing a pomodoro, to-do, discussion or ticket) is the default, so a new
+   plugin's modal looks like the rest without doing anything. Confirmations
+   and system prompts add .modal-compact. Don't size a modal by id:
+   tests/test_stylesheets.py fails the build if one does. */
+.modal {
+    background: var(--bg-secondary); border-radius: 8px; padding: 1.5rem;
+    width: 100%; max-width: 720px; margin: 1rem; max-height: calc(100dvh - 2rem); overflow-y: auto;
+}
+.modal.modal-compact { max-width: 400px; }
+/* A long region (e.g. a ticket's history) marked .modal-scroll scrolls by
+   itself and shrinks to fit; the header, forms and actions stay put. If the
+   rest still doesn't fit (a phone, a long title), the modal scrolls as a
+   whole and the sticky actions stay on screen. Never clip it. */
+.modal-scroll {
+    max-height: 40vh; overflow-y: auto; overscroll-behavior: contain;
+    margin: 0 -0.5rem 1rem 0; padding-right: 0.5rem;
+}
+@media (min-height: 560px) {
+    .modal:has(> .modal-scroll) { display: flex; flex-direction: column; }
+    .modal:has(> .modal-scroll) > * { flex-shrink: 0; }
+    .modal > .modal-scroll { flex: 1 1 auto; min-height: 6rem; max-height: none; }
+}
+/* Thin, theme-coloured scrollbars that brighten on hover instead of the
+   bright native ones */
+.modal, .modal-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255,255,255,0.12) transparent;
+}
+.modal:hover, .modal-scroll:hover { scrollbar-color: rgba(255,255,255,0.28) transparent; }
+.modal h2 { margin-bottom: 1.5rem; }
+@media (max-width: 480px) { .modal h2 { font-size: 1.125rem; margin-bottom: 1rem; } }
+.modal-actions {
+    display: flex; gap: 0.75rem; justify-content: flex-end;
+    position: sticky; bottom: -1.5rem;
+    margin: 1.5rem -1.5rem -1.5rem; padding: 0.75rem 1.5rem 1.5rem;
+    background: var(--bg-secondary); border-top: 1px solid var(--bg-tertiary);
+}
+/* Progressive-disclosure "More details" block inside a modal form */
+.modal-more { margin-bottom: 1rem; border-top: 1px solid var(--bg-tertiary); }
+.modal-more > summary {
+    cursor: pointer; list-style: none; user-select: none;
+    color: var(--text-secondary); font-size: 0.875rem; padding: 0.75rem 0 0.25rem;
+}
+.modal-more > summary::-webkit-details-marker { display: none; }
+.modal-more > summary::before { content: '\25B8  '; }
+.modal-more[open] > summary::before { content: '\25BE  '; }
+.modal-more[open] > summary { margin-bottom: 1rem; }

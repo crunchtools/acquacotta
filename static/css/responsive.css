@@ -1,0 +1,86 @@
+/* Phone and tablet overrides for the files before it, so it loads after them. */
+/* Mobile Responsive */
+@media (max-width: 768px) {
+    .container { padding: 0.5rem; }
+
+    header { flex-wrap: wrap; gap: 0.5rem; }
+
+    nav { flex-wrap: wrap; }
+    nav button { flex: 1 1 auto; min-width: 70px; padding: 0.5rem; font-size: 0.875rem; }
+
+    .timer-row {
+        flex-direction: column;
+    }
+    .timer-row .timer-container {
+        flex: none;
+        width: 100%;
+        order: -1;
+    }
+    .timer-row .weekly-overview {
+        width: 100%;
+    }
+    .timer-row .weekly-overview .week-chart-container {
+        min-height: 150px;
+    }
+
+    .timer-display { width: 240px; height: 240px; }
+    .timer-time { font-size: 2.5rem; }
+
+    .summary-cards { grid-template-columns: 1fr; }
+    .summary-card { padding: 1rem; }
+    .summary-value { font-size: 1.5rem; }
+
+    .chart-container { height: 200px; }
+
+    .period-nav { gap: 0.5rem; }
+    .period-nav button { padding: 0.5rem; }
+
+    .week-chart-container { min-height: 150px; }
+    .timer-row .weekly-overview .week-chart-container { height: 380px; }
+
+    /* Week strip + selected-day agenda (calendar-app pattern) */
+    .week-grid { gap: 0.25rem; }
+    .week-day { display: contents; }
+    .week-day-header {
+        grid-row: 1;
+        font-size: 0.75rem;
+        padding: 0.4rem 0;
+        margin: 0;
+        border: none;
+        border-radius: 8px;
+        background: var(--bg-primary);
+    }
+    .week-day-name, .week-day-num { display: block; }
+    .week-day-count { display: block; font-size: 0.625rem; font-weight: 400; min-height: 1em; opacity: 0.8; }
+    .week-day.selected .week-day-header { background: var(--accent); color: white; }
+    .week-day-body {
+        display: none;
+        grid-row: 2;
+        grid-column: 1 / -1;
+        background: var(--bg-primary);
+        border-radius: 6px;
+        padding: 0.75rem;
+        min-height: 120px;
+    }
+    .week-day.selected .week-day-body { display: block; }
+    .week-day-section-label { display: flex; align-items: center; font-size: 0.75rem; padding-right: 0; }
+    .week-section-add-btn {
+        display: flex; position: static; transform: none;
+        width: 24px; height: 24px; font-size: 14px; margin-left: 0.5rem;
+    }
+    .week-pomo { font-size: 0.875rem; padding: 0.4rem 0.6rem; margin-bottom: 0.3rem; align-items: center; }
+    .week-pomo-name { flex: 1 1 auto; text-overflow: ellipsis; }
+    .week-pomo:hover .week-pomo-name { overflow: hidden; }
+    .week-pomo-controls { display: flex; position: static; transform: none; margin-left: 0.5rem; gap: 6px; }
+    .week-pomo-btn { width: 30px; height: 30px; font-size: 16px; }
+}
+
+@media (max-width: 480px) {
+    nav button { font-size: 0.75rem; padding: 0.4rem; }
+
+    .timer-display { width: 200px; height: 200px; }
+    .timer-time { font-size: 2rem; }
+
+    .duration-presets button,
+    .break-presets button { min-width: 50px; height: 38px; font-size: 0.75rem; }
+}
