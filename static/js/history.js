@@ -66,7 +66,7 @@ async function loadHistory(reset = true) {
             historyState.lastDateGroup = date;
 
             items.forEach(p => {
-                const color = TYPE_COLORS[p.type] || '#6b7280';
+                const color = escapeHtml(TYPE_COLORS[p.type] || '#6b7280');
                 const time = new Date(p.start_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: tz });
                 const safeId = escapeHtml(p.id);
                 const linkedInfo = p.linked_todo_id && historyState.todoMap[p.linked_todo_id]
@@ -79,7 +79,7 @@ async function loadHistory(reset = true) {
                     <div>
                         <span class="pomodoro-name">${escapeHtml(p.name)}</span>
                         <span class="pomodoro-type" style="background:${color}20;color:${color}">${escapeHtml(p.type)}</span>
-                        <div class="pomodoro-meta">${time} - ${p.duration_minutes} min${linkedInfo}</div>
+                        <div class="pomodoro-meta">${time} - ${escapeHtml(p.duration_minutes)} min${linkedInfo}</div>
                     </div>
                     <div class="pomodoro-actions">
                         <button class="delete-btn" title="Delete">&#10005;</button>

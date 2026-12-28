@@ -56,7 +56,7 @@ function travelStepSelect(i) {
 function travelChoiceSelect(i, field, choices, cls) {
     const opts = choices.map(c => `<option value="${escapeHtml(c)}" ${c === i[field] ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
     return travelPicker(`ev st ${cls}`, i[field],
-        `<select aria-label="${field}" onclick="event.stopPropagation()" onchange="saveTravelField('${i.id}', '${field}', this.value)">${opts}</select>`);
+        `<select aria-label="${field}" onclick="event.stopPropagation()" onchange="saveTravelField(${jsArg(i.id)}, '${field}', this.value)">${opts}</select>`);
 }
 
 // A chip the size of its own label with the native picker laid invisibly
@@ -94,10 +94,10 @@ function renderItinerary(t) {
         <button onclick="toggleTravelShowDone()">${travelShowDone ? 'Hide' : 'Show'}</button></div>` : '';
     if (!items.length) return `${toggle}<div class="empty" style="padding: 1.5rem;">Everything on this trip is done.</div>`;
     const check = i => `<input type="checkbox" ${isDone(i) ? 'checked' : ''} aria-label="Done" title="Done"
-        onclick="event.stopPropagation()" onchange="toggleTravelDone('${i.id}', this.checked)">`;
+        onclick="event.stopPropagation()" onchange="toggleTravelDone(${jsArg(i.id)}, this.checked)">`;
     const handle = i => `<button aria-label="Drag to move; arrow keys move one place" title="Drag to move"
-        onpointerdown="startTravelDrag(event, '${i.id}')" onkeydown="travelDragKey(event, '${i.id}')" onclick="event.stopPropagation()">&#10303;</button>`;
-    const del = i => `<button onclick="event.stopPropagation(); deleteItemConfirm('${i.id}')" title="Delete row" aria-label="Delete">&times;</button>`;
+        onpointerdown="startTravelDrag(event, ${jsArg(i.id)})" onkeydown="travelDragKey(event, ${jsArg(i.id)})" onclick="event.stopPropagation()">&#10303;</button>`;
+    const del = i => `<button onclick="event.stopPropagation(); deleteItemConfirm(${jsArg(i.id)})" title="Delete row" aria-label="Delete">&times;</button>`;
 
     const rows = items.map((i, n) => {
         const first = n === 0 || items[n - 1].date !== i.date;
@@ -113,11 +113,11 @@ function renderItinerary(t) {
             // A day's first row shows its date; the rest only a time, as the sheet does.
             const view = travelCellView(i, field, first);
             const tip = ['reservation', 'description', 'notes', 'map'].includes(field) && i[field] ? ` title="${escapeHtml(i[field])}"` : '';
-            return `<td class="travel-cell ${cls}" data-item="${i.id}" data-field="${field}" data-kind="${kind}"${tip} onclick="editTravelCell(this)"><div class="tc">${view}</div></td>`;
+            return `<td class="travel-cell ${cls}" data-item="${escapeHtml(i.id)}" data-field="${field}" data-kind="${kind}"${tip} onclick="editTravelCell(this)"><div class="tc">${view}</div></td>`;
         }).join('');
         const classes = ['travel-row', first && n ? 'travel-new-day' : '', i.status === 'Cancelled' ? 'travel-cancelled' : '',
             isDone(i) ? 'travel-done' : ''].join(' ');
-        return `<tr class="${classes}" data-row="${i.id}"><td class="travel-drag">${handle(i)}</td><td class="travel-check">${check(i)}</td>${cells}<td class="travel-del">${del(i)}</td></tr>`;
+        return `<tr class="${classes}" data-row="${escapeHtml(i.id)}"><td class="travel-drag">${handle(i)}</td><td class="travel-check">${check(i)}</td>${cells}<td class="travel-del">${del(i)}</td></tr>`;
     }).join('');
     const cols = `<col style="width: 2rem"><col style="width: 1.8rem">${TRAVEL_COLUMNS.map(c => c[3] ? `<col style="width: ${c[3]}rem">` : '<col>').join('')}<col style="width: 2.2rem">`;
     const head = TRAVEL_COLUMNS.map(([field, label]) => `<th class="${field === 'cost' ? 'travel-cost' : ''}">${label}</th>`).join('');
@@ -141,7 +141,7 @@ function renderItinerary(t) {
             i.reservation && travelCellLink(i.reservation)]);
         const what = line([i.cost !== null && escapeHtml(travelMoney(i.cost, i.currency)),
             i.map && travelCellLink(i.map, true), i.notes && travelCellLink(i.notes)]);
-        return `${head}<div class="todo-item travel-item-card ty-${travelSlug(i.type)} ${isDone(i) ? 'travel-done' : ''}" data-row="${i.id}" onclick="openTravelCard('${i.id}')">
+        return `${head}<div class="todo-item travel-item-card ty-${travelSlug(i.type)} ${isDone(i) ? 'travel-done' : ''}" data-row="${escapeHtml(i.id)}" onclick="openTravelCard(${jsArg(i.id)})">
             <div class="travel-drag">${handle(i)}</div>
             <div class="travel-check">${check(i)}</div>
             <div class="todo-content">
@@ -167,12 +167,12 @@ function renderTravelCardForm(i, handle, del) {
     const field = (f, label, type = 'text', wide = false) => {
         const value = i[f] ?? '';
         const control = type === 'textarea'
-            ? `<textarea rows="2" data-item="${i.id}" data-field="${f}" onchange="commitTravelInput(this)">${escapeHtml(value)}</textarea>`
-            : `<input type="${type}" ${type === 'number' ? 'step="0.01" inputmode="decimal"' : ''} value="${escapeHtml(value)}" data-item="${i.id}" data-field="${f}" onchange="commitTravelInput(this)">`;
+            ? `<textarea rows="2" data-item="${escapeHtml(i.id)}" data-field="${f}" onchange="commitTravelInput(this)">${escapeHtml(value)}</textarea>`
+            : `<input type="${type}" ${type === 'number' ? 'step="0.01" inputmode="decimal"' : ''} value="${escapeHtml(value)}" data-item="${escapeHtml(i.id)}" data-field="${f}" onchange="commitTravelInput(this)">`;
         return `<label class="travel-card-field ${wide ? 'wide' : ''}"><span>${label}</span>${control}</label>`;
     };
     const currencies = [...new Set([i.currency, 'USD', 'EUR', 'GBP', 'CHF', 'CAD', 'JPY'])];
-    return `<div class="todo-item travel-item-card travel-card-open ty-${travelSlug(i.type)}" data-row="${i.id}">
+    return `<div class="todo-item travel-item-card travel-card-open ty-${travelSlug(i.type)}" data-row="${escapeHtml(i.id)}">
         <div class="travel-drag">${handle(i)}</div>
         <div class="todo-content">
             <div class="travel-card-top">${travelTypeSelect(i)} ${travelStepSelect(i) || '<span class="ev-pick"></span>'} ${travelStatusSelect(i)}</div>
@@ -182,8 +182,8 @@ function renderTravelCardForm(i, handle, del) {
                 ${field('city', 'City')}${field('country', 'Country')}
                 ${field('reservation', 'Reservation', 'text', true)}
                 ${field('cost', 'Cost', 'number')}
-                <label class="travel-card-field"><span>Currency</span><select data-item="${i.id}" data-field="currency" onchange="commitTravelInput(this)">
-                    ${currencies.map(c => `<option ${c === i.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+                <label class="travel-card-field"><span>Currency</span><select data-item="${escapeHtml(i.id)}" data-field="currency" onchange="commitTravelInput(this)">
+                    ${currencies.map(c => `<option ${c === i.currency ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}</select></label>
                 ${field('map', 'Location', 'text', true)}
                 ${field('notes', 'Notes', 'textarea', true)}
             </div>

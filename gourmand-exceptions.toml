@@ -309,50 +309,50 @@ classification = "by_design"
 [[exceptions]]
 check = "SE001-security_practices"
 path = "static/js/week.js"
-justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Known gap: the weekly grid puts pomodoro names and types into its HTML without escapeHtml."
-classification = "fix_planned"
+justification = "Each value put into this file's HTML was checked in a2778: stored values go through escapeHtml, or jsArg inside an inline handler, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
 
 [[exceptions]]
 check = "SE001-security_practices"
 path = "static/js/todos.js"
-justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Known gap: a to-do's priority, due date and id reach the HTML without escapeHtml; titles, notes and list names are escaped."
-classification = "fix_planned"
+justification = "Each value put into this file's HTML was checked in a2778: stored values go through escapeHtml, or jsArg inside an inline handler, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
 
 [[exceptions]]
 check = "SE001-security_practices"
 path = "static/js/account.js"
-justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
-classification = "fix_planned"
+justification = "Each value put into this file's HTML was checked in a2778: stored values go through escapeHtml, or jsArg inside an inline handler, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
 
 [[exceptions]]
 check = "SE001-security_practices"
 path = "static/js/discussions.js"
-justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
-classification = "fix_planned"
+justification = "Each value put into this file's HTML was checked in a2778: stored values go through escapeHtml, or jsArg inside an inline handler, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
 
 [[exceptions]]
 check = "SE001-security_practices"
 path = "static/js/history.js"
-justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
-classification = "fix_planned"
+justification = "Each value put into this file's HTML was checked in a2778: stored values go through escapeHtml, or jsArg inside an inline handler, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
 
 [[exceptions]]
 check = "SE001-security_practices"
 path = "static/js/plugins.js"
-justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
-classification = "fix_planned"
+justification = "Each value put into this file's HTML was checked in a2778: stored values go through escapeHtml, or jsArg inside an inline handler, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
 
 [[exceptions]]
 check = "SE001-security_practices"
 path = "static/js/travel.js"
-justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
-classification = "fix_planned"
+justification = "Each value put into this file's HTML was checked in a2778: stored values go through escapeHtml, or jsArg inside an inline handler, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
 
 [[exceptions]]
 check = "SE001-security_practices"
 path = "static/js/types.js"
-justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
-classification = "fix_planned"
+justification = "Each value put into this file's HTML was checked in a2778: stored values go through escapeHtml, or jsArg inside an inline handler, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
 
 [[exceptions]]
 check = "EV005-defensive_error_silencing"
@@ -634,4 +634,10 @@ classification = "gourmand_bug"
 check = "CQ003-deferred_work"
 path = "static/js/todos.js"
 justification = "To-dos are a feature here: 'todo' is in CSS classes, element ids and names, not a marker of unfinished work."
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/core.js"
+justification = "escapeHtml is called from most of the page scripts, in template strings and through the global scope they share, which the count does not see."
 classification = "gourmand_bug"

@@ -376,6 +376,13 @@ function escapeHtml(text) {
     return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// A value as a string argument in an inline handler: onclick="f(${jsArg(id)})".
+// The browser undoes HTML escapes before it runs the handler, so the value
+// has to be a JavaScript literal first.
+function jsArg(value) {
+    return escapeHtml(JSON.stringify(String(value)));
+}
+
 // Announce status changes to screen readers
 function announceStatus(message) {
     const el = document.getElementById('a11y-status');

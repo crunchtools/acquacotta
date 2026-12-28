@@ -158,16 +158,16 @@ function renderDiscussionItem(d) {
         : (points[0] ? escDisc(points[0]) : (d.context ? escDisc(d.context) : ''));
 
     const draggable = !isDiscussed && discussionSortOrder === 'manual';
-    return `<div class="todo-item ${isDiscussed ? 'completed' : ''}" ${draggable ? `draggable="true" data-discussion-id="${d.id}"` : ''} onclick="editDiscussion('${d.id}')">
+    return `<div class="todo-item ${isDiscussed ? 'completed' : ''}" ${draggable ? `draggable="true" data-discussion-id="${escapeHtml(d.id)}"` : ''} onclick="editDiscussion(${jsArg(d.id)})">
         ${draggable ? '<span class="drag-handle" style="cursor: grab; margin-right: 0.25rem;" onclick="event.stopPropagation()">☰</span>' : ''}
-        <button class="todo-checkbox ${isDiscussed ? 'checked' : ''}" onclick="event.stopPropagation(); toggleDiscussion('${d.id}')" aria-label="${isDiscussed ? 'Reopen' : 'Mark discussed'}"></button>
+        <button class="todo-checkbox ${isDiscussed ? 'checked' : ''}" onclick="event.stopPropagation(); toggleDiscussion(${jsArg(d.id)})" aria-label="${isDiscussed ? 'Reopen' : 'Mark discussed'}"></button>
         <div class="todo-content">
             <div class="todo-title">${titleHtml}</div>
             ${preview ? `<div class="todo-notes-preview">${preview}</div>` : ''}
             ${metaParts.length ? `<div class="todo-meta">${metaParts.join('')}</div>` : ''}
         </div>
         <div class="todo-actions">
-            <button onclick="event.stopPropagation(); deleteDiscussionConfirm('${d.id}')" title="Delete">&times;</button>
+            <button onclick="event.stopPropagation(); deleteDiscussionConfirm(${jsArg(d.id)})" title="Delete">&times;</button>
         </div>
     </div>`;
 }

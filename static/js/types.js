@@ -48,7 +48,7 @@ function renderTypeDropdownTopLevel(select, stringTypes, preserveValue) {
             for (const list of provider.lists) {
                 const count = provider.todos.filter(t => t.list_id === list.id).length;
                 if (count === 0) continue;
-                html += `<option value="list:${list.id}">📋 ${escapeHtml(list.name)} (${count})</option>`;
+                html += `<option value="list:${escapeHtml(list.id)}">📋 ${escapeHtml(list.name)} (${count})</option>`;
             }
         }
     }
@@ -71,7 +71,7 @@ function onTypeDropdownChange(select, stringTypes) {
         const label = list ? list.name : 'To-do';
         let html = `<option value="" disabled selected>Select from ${escapeHtml(label)}...</option>`;
         for (const t of listTodos) {
-            html += `<option value="todo:${t.id}">${escapeHtml(t.title)}</option>`;
+            html += `<option value="todo:${escapeHtml(t.id)}">${escapeHtml(t.title)}</option>`;
         }
         select.innerHTML = html;
         requestAnimationFrame(() => {
@@ -90,7 +90,7 @@ function renderTypesList() {
     const types = settings.pomodoro_types || [];
     const container = document.getElementById('types-list');
     container.innerHTML = types.map((t, i) => {
-        const color = TYPE_COLORS[t] || '#6b7280';
+        const color = escapeHtml(TYPE_COLORS[t] || '#6b7280');
         return `
         <div class="type-item" draggable="true" data-index="${i}">
             <div style="display: flex; align-items: center;">

@@ -47,7 +47,7 @@ async function showInitialSyncModal() {
             `;
             actionsEl.innerHTML = `
                 <button class="secondary" onclick="performInitialSync('skip')">Skip Sync</button>
-                <a href="https://docs.google.com/spreadsheets/d/${authStatus.spreadsheet_id}" target="_blank" class="primary" style="display: inline-block; padding: 0.75rem 1.5rem; text-decoration: none; border-radius: 0.25rem; background: var(--primary); color: white;">Open Spreadsheet</a>
+                <a href="https://docs.google.com/spreadsheets/d/${escapeHtml(authStatus.spreadsheet_id)}" target="_blank" class="primary" style="display: inline-block; padding: 0.75rem 1.5rem; text-decoration: none; border-radius: 0.25rem; background: var(--primary); color: white;">Open Spreadsheet</a>
             `;
             modal.classList.add('active');
             return;

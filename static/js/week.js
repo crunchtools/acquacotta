@@ -204,21 +204,17 @@ function renderDayPomos(pomos, dayStr, isAM) {
 
     let html = '';
     for (const item of sortedGroups) {
-        const color = TYPE_COLORS[item.type] || '#6b7280';
-        const displayName = item.name || item.type;
+        const color = escapeHtml(TYPE_COLORS[item.type] || '#6b7280');
+        const displayName = escapeHtml(item.name || item.type);
         const countLabel = item.count > 1 ? `: ${item.count}` : '';
         // Sort IDs by start_time descending so we can delete latest first
         const sortedIds = item.ids.sort((a, b) => new Date(b.start_time) - new Date(a.start_time));
-        const idsJson = JSON.stringify(sortedIds.map(i => i.id)).replace(/"/g, '&quot;');
-        const typeEsc = item.type.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-        const nameEsc = item.name.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-        // Get the latest pomodoro ID for navigation
-        const latestId = sortedIds[0].id.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-        html += `<div class="week-pomo" style="background: ${color}30; color: ${color};" title="${item.type}: ${item.name || '(no name)'}" onclick="navigateToPomodoro('${latestId}')">
+        const idsJson = escapeHtml(JSON.stringify(sortedIds.map(i => i.id)));
+        html += `<div class="week-pomo" style="background: ${color}30; color: ${color};" title="${escapeHtml(`${item.type}: ${item.name || '(no name)'}`)}" onclick="navigateToPomodoro(${jsArg(sortedIds[0].id)})">
             <span class="week-pomo-name">${displayName}</span><span class="week-pomo-count">${countLabel}</span>
             <div class="week-pomo-controls">
                 <button class="week-pomo-btn remove" onclick="event.stopPropagation(); decrementPomoBlock(${idsJson})" title="Remove latest">−</button>
-                <button class="week-pomo-btn add" onclick="event.stopPropagation(); incrementPomoBlock('${typeEsc}', '${nameEsc}', '${dayStr}', ${isAM})" title="Add another">+</button>
+                <button class="week-pomo-btn add" onclick="event.stopPropagation(); incrementPomoBlock(${jsArg(item.type)}, ${jsArg(item.name)}, '${dayStr}', ${isAM})" title="Add another">+</button>
             </div>
         </div>`;
     }

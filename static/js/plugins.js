@@ -25,28 +25,28 @@ async function renderMcpCard(plugin) {
     if (enabled) {
         actions += `<div style="margin-top: 0.5rem;">
             <div style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 0.25rem;">Endpoint</div>
-            <input type="text" readonly onclick="this.select()" value="${endpoint}"
+            <input type="text" readonly onclick="this.select()" value="${escapeHtml(endpoint)}"
                    style="width: 100%; font-family: monospace; font-size: 0.75rem; margin-bottom: 0.5rem;">
             <button class="secondary" onclick="regenerateMcp()">Regenerate token</button>`;
         if (mcpMintedToken) {
             actions += `<div style="margin-top: 0.5rem; padding: 0.5rem; background: var(--bg-tertiary); border-radius: 6px;">
                 <div style="font-size: 0.75rem; font-weight: 500; margin-bottom: 0.25rem;">Token — copy now, it won't be shown again</div>
                 <textarea readonly rows="3" onclick="this.select()"
-                          style="width: 100%; font-family: monospace; font-size: 0.75rem; word-break: break-all;">${mcpMintedToken}</textarea>
+                          style="width: 100%; font-family: monospace; font-size: 0.75rem; word-break: break-all;">${escapeHtml(mcpMintedToken)}</textarea>
                 <button class="secondary" onclick="copyMcpToken(this)" style="margin-top: 0.25rem;">Copy</button>
             </div>`;
         }
         actions += `</div>`;
     }
     if (mcpMessage) {
-        actions += `<div style="font-size: 0.75rem; margin-top: 0.5rem; color: ${mcpMessageError ? 'var(--danger, #c0392b)' : 'var(--text-secondary)'};">${mcpMessage}</div>`;
+        actions += `<div style="font-size: 0.75rem; margin-top: 0.5rem; color: ${mcpMessageError ? 'var(--danger, #c0392b)' : 'var(--text-secondary)'};">${escapeHtml(mcpMessage)}</div>`;
         mcpMessage = '';  // show once, then clear so it doesn't linger on later re-renders
     }
 
     return `<div class="type-item plugin-row" style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
         <div style="flex: 1; min-width: 0;">
-            <div style="font-weight: 500;">${plugin.name}</div>
-            <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">${plugin.description}</div>
+            <div style="font-weight: 500;">${escapeHtml(plugin.name)}</div>
+            <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">${escapeHtml(plugin.description)}</div>
             <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.375rem;">
                 ${typeBadge}
                 <span style="font-size: 0.75rem; color: var(--text-secondary);">v${plugin.version}</span>
@@ -219,7 +219,7 @@ async function loadPlugins() {
                 const hint = !authStatus.logged_in
                     ? 'Sign in with Google first, then link your pCloud account.'
                     : linked
-                        ? `Linked &middot; ${authStatus.pcloud_folder_path || '/Acquacotta'}`
+                        ? `Linked &middot; ${escapeHtml(authStatus.pcloud_folder_path || '/Acquacotta')}`
                         : 'Authorize pCloud to store your data in /Acquacotta';
                 buttons.push(`<button class="secondary" onclick="loginPCloud()" ${authStatus.logged_in ? '' : 'disabled'}>${label}</button>`);
                 notes.push(`<span style="font-size: 0.7rem; color: var(--text-secondary);">${hint}</span>`);
@@ -235,8 +235,8 @@ async function loadPlugins() {
 
             return `<div class="type-item plugin-row" style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
                 <div style="flex: 1; min-width: 0;">
-                    <div style="font-weight: 500;">${plugin.name}</div>
-                    <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">${plugin.description}</div>
+                    <div style="font-weight: 500;">${escapeHtml(plugin.name)}</div>
+                    <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">${escapeHtml(plugin.description)}</div>
                     <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.375rem;">
                         ${typeBadge}
                         <span style="font-size: 0.75rem; color: var(--text-secondary);">v${plugin.version}</span>

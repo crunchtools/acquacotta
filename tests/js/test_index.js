@@ -1336,4 +1336,67 @@ test('Escape cancels the add dialog', {}, async ({ page }) => {
     assert.equal(await open(), false);
 });
 
+// Text that runs if it reaches the page as HTML, or as code in an inline handler.
+const HOSTILE = `"'><img src=x onerror="window.__ran=1">&#39;);window.__ran=1;//\\`;
+
+test('a to-do and its list render hostile text as text, and their buttons pass it whole', {
+    todos: [{ id: `t${HOSTILE}`, title: HOSTILE, notes: HOSTILE, list_id: `l${HOSTILE}`, status: 'pending', priority: HOSTILE, due_date: `2999${HOSTILE}`, sort_order: 0 }],
+    todoLists: [{ id: `l${HOSTILE}`, name: HOSTILE, sort_order: 0 }],
+}, async ({ page }) => {
+    const seen = await page.evaluate(async () => {
+        const calls = {};
+        for (const name of ['editTodo', 'toggleTodo', 'deleteTodoConfirm', 'selectTodoList', 'renameList', 'deleteList']) {
+            window[name] = (...args) => { calls[name] = args; };
+        }
+        await loadTodos();
+        const item = document.querySelector('#todo-list-container .todo-item');
+        item.click();
+        item.querySelector('.todo-checkbox').click();
+        item.querySelector('.todo-actions button').click();
+        document.querySelectorAll('#todo-lists-bar button')[1].click();
+        await showListManager();
+        document.querySelectorAll('#list-manager-items button').forEach(b => b.click());
+        await new Promise(r => setTimeout(r, 50));
+        return {
+            calls, id: item.dataset.todoId, ran: window.__ran, images: document.querySelectorAll('img[src="x"]').length,
+            priority: item.querySelector('.todo-priority').textContent, due: item.querySelector('.todo-due').textContent,
+        };
+    });
+    const [id, list] = [`t${HOSTILE}`, `l${HOSTILE}`];
+    assert.deepEqual(seen, {
+        calls: { editTodo: [id], toggleTodo: [id], deleteTodoConfirm: [id], selectTodoList: [list], renameList: [list, HOSTILE], deleteList: [list] },
+        id, images: 0, priority: HOSTILE, due: `Due: 2999${HOSTILE}`,
+    });
+});
+
+test('the weekly grid renders hostile pomodoro text as text, and its buttons pass it whole', {}, async ({ page }) => {
+    const seen = await page.evaluate(async hostile => {
+        const calls = {};
+        for (const name of ['navigateToPomodoro', 'incrementPomoBlock', 'decrementPomoBlock']) {
+            window[name] = (...args) => { calls[name] = args; };
+        }
+        renderWeeklyGrid([
+            { id: `p${hostile}`, type: `T${hostile}`, name: hostile, start_time: '2026-10-20T08:00:00Z' },
+            { id: 'p2', type: `T${hostile}`, name: '', start_time: '2026-10-20T09:00:00Z' },
+        ], new Date('2026-10-19T00:00:00Z'), 'UTC', false);
+        const [named, unnamed] = document.querySelectorAll('.week-pomo');
+        named.click();
+        named.querySelector('.remove').click();
+        named.querySelector('.add').click();
+        await new Promise(r => setTimeout(r, 50));
+        return {
+            calls, ran: window.__ran, images: document.querySelectorAll('img[src="x"]').length,
+            title: named.title, name: named.querySelector('.week-pomo-name').textContent,
+            fallback: unnamed.querySelector('.week-pomo-name').textContent,
+        };
+    }, HOSTILE);
+    assert.deepEqual(seen, {
+        calls: {
+            navigateToPomodoro: [`p${HOSTILE}`], decrementPomoBlock: [[`p${HOSTILE}`]],
+            incrementPomoBlock: [`T${HOSTILE}`, HOSTILE, '2026-10-20', true],
+        },
+        images: 0, title: `T${HOSTILE}: ${HOSTILE}`, name: HOSTILE, fallback: `T${HOSTILE}`,
+    });
+});
+
 run(tests);

@@ -154,7 +154,7 @@ async function loadTravel() {
 function renderTripCard(t, today) {
     const where = AcquacottaUtils.formatTripDates(t.start_date, t.end_date);
     const when = tripIsUpcoming(t, today) ? AcquacottaUtils.tripCountdown(t, today) : t.status === 'cancelled' ? 'cancelled' : '';
-    return `<div class="todo-item travel-card ${t.status === 'cancelled' ? 'completed' : ''}" onclick="openTrip('${t.id}')">
+    return `<div class="todo-item travel-card ${t.status === 'cancelled' ? 'completed' : ''}" onclick="openTrip(${jsArg(t.id)})">
         <div class="todo-content">
             <div class="todo-title"><span>${escapeHtml(t.name)}</span>${when ? `<span class="travel-when">${escapeHtml(when)}</span>` : ''}</div>
             ${where ? `<div class="todo-notes-preview">${escapeHtml(where)}</div>` : ''}
@@ -326,7 +326,7 @@ const travelFactValue = (t, field) => field === 'parking' ? [t.airport, t.parkin
 function travelFactCell(t, field, label) {
     const v = travelFactValue(t, field);
     const shown = v ? travelLinkify(v) : 'Add';
-    return `<div class="travel-fact ${v ? '' : 'empty'} ${field === 'notes' ? 'wide' : ''}" data-trip="${t.id}" data-field="${field}"
+    return `<div class="travel-fact ${v ? '' : 'empty'} ${field === 'notes' ? 'wide' : ''}" data-trip="${escapeHtml(t.id)}" data-field="${field}"
         onclick="event.stopPropagation(); editTripFact(this)"><span>${escapeHtml(label)}</span><div>${shown}</div></div>`;
 }
 
@@ -432,7 +432,7 @@ async function renderTripHistory(tripId) {
                 <div><strong>${escapeHtml(verbs[e.action] || e.action)}</strong> <span class="travel-history-when">${escapeHtml(when)} · ${escapeHtml(e.source || '')}${undoOf}${e.pending ? ' (not synced yet)' : ''}</span></div>
                 ${changes ? `<ul>${changes}</ul>` : ''}
             </div>
-            <button class="secondary" onclick="undoTravelChange('${e.id}')" title="Put this change back">Undo</button>
+            <button class="secondary" onclick="undoTravelChange(${jsArg(e.id)})" title="Put this change back">Undo</button>
         </div>`;
     }).join('') || `<div class="travel-history-entry">${q ? 'No change matches.' : 'No changes recorded yet.'}</div>`;
 }

@@ -43,7 +43,7 @@ async function loadTodos({ refreshTypes = true } = {}) {
     // Render list bar
     const bar = document.getElementById('todo-lists-bar');
     bar.innerHTML = `<button class="${todoSelectedListId === 'all' ? 'active' : ''}" onclick="selectTodoList('all')">All</button>` +
-        lists.map(l => `<button class="${todoSelectedListId === l.id ? 'active' : ''}" onclick="selectTodoList('${l.id}')">${escTodo(l.name)}</button>`).join('');
+        lists.map(l => `<button class="${todoSelectedListId === l.id ? 'active' : ''}" onclick="selectTodoList(${jsArg(l.id)})">${escTodo(l.name)}</button>`).join('');
 
     // Keep the sort dropdown in sync with this list's saved preference
     const sortSelect = document.getElementById('todo-sort');
@@ -111,7 +111,7 @@ async function loadTodos({ refreshTypes = true } = {}) {
     // Populate edit modal list dropdown, keeping the list an open dialog chose
     const editListSelect = document.getElementById('todo-edit-list');
     const chosenList = editListSelect.value;
-    editListSelect.innerHTML = lists.map(l => `<option value="${l.id}">${escTodo(l.name)}</option>`).join('');
+    editListSelect.innerHTML = lists.map(l => `<option value="${escTodo(l.id)}">${escTodo(l.name)}</option>`).join('');
     if (lists.some(l => l.id === chosenList)) editListSelect.value = chosenList;
 
     // The type dropdowns list to-dos too; this asks /api/plugins
@@ -131,10 +131,10 @@ function renderTodoItem(todo, lists, pomodoroMap) {
 
     let metaParts = [];
     if (todo.priority && todo.priority !== 'none') {
-        metaParts.push(`<span class="todo-priority ${todo.priority}">${todo.priority}</span>`);
+        metaParts.push(`<span class="todo-priority ${escTodo(todo.priority)}">${escTodo(todo.priority)}</span>`);
     }
     if (todo.due_date) {
-        metaParts.push(`<span class="todo-due ${isOverdue ? 'overdue' : ''}">${isOverdue ? 'Overdue: ' : 'Due: '}${todo.due_date}</span>`);
+        metaParts.push(`<span class="todo-due ${isOverdue ? 'overdue' : ''}">${isOverdue ? 'Overdue: ' : 'Due: '}${escTodo(todo.due_date)}</span>`);
     }
     if (timeMinutes > 0) {
         const hrs = Math.floor(timeMinutes / 60);
@@ -146,16 +146,16 @@ function renderTodoItem(todo, lists, pomodoroMap) {
     }
 
     const draggable = !isCompleted && todoSortOrder === 'manual';
-    return `<div class="todo-item ${isCompleted ? 'completed' : ''}" ${draggable ? `draggable="true" data-todo-id="${todo.id}"` : ''} onclick="editTodo('${todo.id}')">
+    return `<div class="todo-item ${isCompleted ? 'completed' : ''}" ${draggable ? `draggable="true" data-todo-id="${escapeHtml(todo.id)}"` : ''} onclick="editTodo(${jsArg(todo.id)})">
         ${draggable ? '<span class="drag-handle" style="cursor: grab; margin-right: 0.25rem;" onclick="event.stopPropagation()">☰</span>' : ''}
-        <button class="todo-checkbox ${isCompleted ? 'checked' : ''}" onclick="event.stopPropagation(); toggleTodo('${todo.id}')" aria-label="${isCompleted ? 'Mark incomplete' : 'Mark complete'}"></button>
+        <button class="todo-checkbox ${isCompleted ? 'checked' : ''}" onclick="event.stopPropagation(); toggleTodo(${jsArg(todo.id)})" aria-label="${isCompleted ? 'Mark incomplete' : 'Mark complete'}"></button>
         <div class="todo-content">
             <div class="todo-title">${escTodo(todo.title)}</div>
             ${todo.notes ? `<div class="todo-notes-preview">${escTodo(todo.notes)}</div>` : ''}
             ${metaParts.length ? `<div class="todo-meta">${metaParts.join('')}</div>` : ''}
         </div>
         <div class="todo-actions">
-            <button onclick="event.stopPropagation(); deleteTodoConfirm('${todo.id}')" title="Delete">&times;</button>
+            <button onclick="event.stopPropagation(); deleteTodoConfirm(${jsArg(todo.id)})" title="Delete">&times;</button>
         </div>
     </div>`;
 }
@@ -195,7 +195,7 @@ async function openTodoForCreate() {
     document.getElementById('todo-edit-due').value = '';
     const lists = await Storage.getTodoLists();
     const editListSelect = document.getElementById('todo-edit-list');
-    editListSelect.innerHTML = lists.map(l => `<option value="${l.id}">${escTodo(l.name)}</option>`).join('');
+    editListSelect.innerHTML = lists.map(l => `<option value="${escTodo(l.id)}">${escTodo(l.name)}</option>`).join('');
     if (todoSelectedListId !== 'all') {
         editListSelect.value = todoSelectedListId;
     }
@@ -353,8 +353,8 @@ async function showListManager() {
         <div class="type-item" style="margin-bottom: 0.5rem;">
             <span>${escTodo(l.name)}</span>
             <div>
-                <button onclick="renameList('${l.id}', '${escTodo(l.name)}')" title="Rename">&#9998;</button>
-                <button onclick="deleteList('${l.id}')" title="Delete">&times;</button>
+                <button onclick="renameList(${jsArg(l.id)}, ${jsArg(l.name)})" title="Rename">&#9998;</button>
+                <button onclick="deleteList(${jsArg(l.id)})" title="Delete">&times;</button>
             </div>
         </div>
     `).join('');
