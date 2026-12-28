@@ -265,3 +265,373 @@ check = "hidden_env_config"
 path = "travel_plugin.py"
 justification = "TRAVEL_SAMPLE_FILE and TRAVEL_RATES_FILE are documented in acquacotta.env.example as dev-server-only inputs. FLASK_ENV is documented in CLAUDE.md as above; here it keeps a dev server from calling the ECB, because a dev site reaches nothing outside itself (constitution K5)."
 classification = "by_design"
+
+# The page scripts came out of templates/index.html in a2778, a move with no
+# behaviour change. gourmand had never read them inside the HTML, so what it
+# finds there is old; fix_planned marks what still deserves a change of its own.
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/router.js"
+justification = "Each value put into this file's HTML was checked in a2778: text goes through escapeHtml, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/social.js"
+justification = "Each value put into this file's HTML was checked in a2778: text goes through escapeHtml, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/social-posts.js"
+justification = "Each value put into this file's HTML was checked in a2778: text goes through escapeHtml, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/sync.js"
+justification = "Each value put into this file's HTML was checked in a2778: text goes through escapeHtml, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/tickets.js"
+justification = "Each value put into this file's HTML was checked in a2778: text goes through escapeHtml, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/timer.js"
+justification = "Each value put into this file's HTML was checked in a2778: text goes through escapeHtml, and the rest is constants, counts, indexes and dates the code computes itself."
+classification = "by_design"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/week.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Known gap: the weekly grid puts pomodoro names and types into its HTML without escapeHtml."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/todos.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Known gap: a to-do's priority, due date and id reach the HTML without escapeHtml; titles, notes and list names are escaped."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/account.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/discussions.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/history.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/plugins.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/travel.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "SE001-security_practices"
+path = "static/js/types.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Free text is escaped, but stored ids, numbers or locations (a spreadsheet id, a pCloud path) are not."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV005-defensive_error_silencing"
+path = "static/js/boot.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Offline and private-mode fallbacks, most with the reason in the catch; each needs a decision on what to log."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV005-defensive_error_silencing"
+path = "static/js/plugins.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Offline and private-mode fallbacks, most with the reason in the catch; each needs a decision on what to log."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV005-defensive_error_silencing"
+path = "static/js/router.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Offline and private-mode fallbacks, most with the reason in the catch; each needs a decision on what to log."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV005-defensive_error_silencing"
+path = "static/js/social.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Offline and private-mode fallbacks, most with the reason in the catch; each needs a decision on what to log."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV005-defensive_error_silencing"
+path = "static/js/sync.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Offline and private-mode fallbacks, most with the reason in the catch; each needs a decision on what to log."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV005-defensive_error_silencing"
+path = "static/js/travel.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Offline and private-mode fallbacks, most with the reason in the catch; each needs a decision on what to log."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV005-defensive_error_silencing"
+path = "static/js/types.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Offline and private-mode fallbacks, most with the reason in the catch; each needs a decision on what to log."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV004-redundant_error_handling"
+path = "static/js/account.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The catch logs and the page carries on with what it has; whether to tell the user is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV004-redundant_error_handling"
+path = "static/js/router.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The catch logs and the page carries on with what it has; whether to tell the user is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV004-redundant_error_handling"
+path = "static/js/social-posts.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The catch logs and the page carries on with what it has; whether to tell the user is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV004-redundant_error_handling"
+path = "static/js/sync.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The catch logs and the page carries on with what it has; whether to tell the user is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV004-redundant_error_handling"
+path = "static/js/tickets.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The catch logs and the page carries on with what it has; whether to tell the user is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV004-redundant_error_handling"
+path = "static/js/timer.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The catch logs and the page carries on with what it has; whether to tell the user is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV004-redundant_error_handling"
+path = "static/js/week.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The catch logs and the page carries on with what it has; whether to tell the user is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV006-silent_fallbacks"
+path = "static/js/discussions.js"
+justification = "discussionSafeUrl answers null for a string that is not a URL: that is its result, and callers then show no link."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV009-discarded_errors"
+path = "static/js/account.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The error is dropped where a failed call falls back; reporting it is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV009-discarded_errors"
+path = "static/js/plugins.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The error is dropped where a failed call falls back; reporting it is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV009-discarded_errors"
+path = "static/js/travel.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The error is dropped where a failed call falls back; reporting it is a behaviour change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "AI004-console_log_production"
+path = "static/js/timer.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The log line goes with the next change to the tick sound."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/account.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/discussions.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/plugins.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/reports.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/social.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/sync.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/tickets.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/timer.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/todos.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH003-generic_names"
+path = "static/js/travel.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. Short local names (data, bar, x); renaming them would hide the move in the diff."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/boot.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/discussions.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/plugins.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/router.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/social.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/sync.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/timer.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/todos.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/travel.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/travel-itinerary.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "EV010-single_use_helpers"
+path = "static/js/week.js"
+justification = "Page scripts share one global scope, so a named function is the unit of structure, and many are also called from onclick attributes or other files, which the count does not see."
+classification = "by_design"
+
+[[exceptions]]
+check = "CH012-copy_paste_detection"
+path = "static/js/core.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The date formatters, CSV line parser and connection tests are near copies of ones in this file, utils.js, todos.js or tickets.js; merging them is its own change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH012-copy_paste_detection"
+path = "static/js/history.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The date formatters, CSV line parser and connection tests are near copies of ones in this file, utils.js, todos.js or tickets.js; merging them is its own change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH012-copy_paste_detection"
+path = "static/js/social.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The date formatters, CSV line parser and connection tests are near copies of ones in this file, utils.js, todos.js or tickets.js; merging them is its own change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CH012-copy_paste_detection"
+path = "static/js/sync.js"
+justification = "Moved unchanged out of index.html (a2778), where gourmand did not look. The date formatters, CSV line parser and connection tests are near copies of ones in this file, utils.js, todos.js or tickets.js; merging them is its own change."
+classification = "fix_planned"
+
+[[exceptions]]
+check = "CQ003-deferred_work"
+path = "static/js/discussions.js"
+justification = "To-dos are a feature here: 'todo' is in CSS classes, element ids and names, not a marker of unfinished work."
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "CQ003-deferred_work"
+path = "static/js/tickets.js"
+justification = "To-dos are a feature here: 'todo' is in CSS classes, element ids and names, not a marker of unfinished work."
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "CQ003-deferred_work"
+path = "static/js/todos.js"
+justification = "To-dos are a feature here: 'todo' is in CSS classes, element ids and names, not a marker of unfinished work."
+classification = "gourmand_bug"

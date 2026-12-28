@@ -209,7 +209,8 @@ Duplicates are prevented at multiple layers:
 | `static/js/storage.js` | IndexedDB operations, sync logic, Storage API |
 | `app.py` | Flask server, OAuth flow, Sheets API proxy |
 | `sheets_storage.py` | Google Sheets CRUD operations |
-| `templates/index.html` | Single-page app with all UI logic |
+| `templates/index.html` | The single-page app's markup |
+| `static/js/*.js` | The app's UI logic, one file per area, loaded in order with `defer`; `boot.js` starts it |
 | `static/css/*.css` | The app's styles, one file per area, linked in cascade order |
 
 ### API Endpoints

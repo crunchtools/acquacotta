@@ -16,7 +16,10 @@ plugin_registry = app.plugin_registry  # imported via app, which registers every
 
 ROOT = Path(__file__).resolve().parent.parent
 STORAGE_JS = (ROOT / "static" / "js" / "storage.js").read_text()
-INDEX_HTML = (ROOT / "templates" / "index.html").read_text()
+# storage.js owns the device's storage, its old localStorage copies included.
+PAGE_FILES = [ROOT / "templates" / "index.html"] + sorted(
+    p for p in (ROOT / "static" / "js").glob("*.js") if p.name != "storage.js"
+)
 
 
 def _schema_stores():
@@ -49,7 +52,8 @@ def test_register_refuses_a_tab_without_local_stores():
     assert plugin_registry.get_plugin("extension", "nocache") is None
 
 
-def test_index_html_keeps_no_data_in_localstorage():
+@pytest.mark.parametrize("path", PAGE_FILES, ids=lambda p: p.name)
+def test_page_keeps_no_data_in_localstorage(path):
     """Plugin data goes through Storage into IndexedDB, not localStorage."""
-    calls = re.findall(r"localStorage\.\w+", INDEX_HTML)
-    assert not calls, f"index.html uses localStorage: {calls}"
+    calls = re.findall(r"localStorage\.\w+", path.read_text())
+    assert not calls, f"{path.name} uses localStorage: {calls}"

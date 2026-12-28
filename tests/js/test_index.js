@@ -1307,4 +1307,33 @@ test('a trip history loads older pages on demand, and Undo works on a loaded ent
     assert.deepEqual(shown.undone, ['h1', 'h1'], 'an entry only loaded on demand is handed to Undo');
 });
 
+test('every tab opens, and every handler named in the markup exists', {}, async ({ page }) => {
+    for (const view of DEFAULT_ORDER) {
+        await page.evaluate(v => document.getElementById(`tab-${v}`).click(), view);
+        assert.equal(await activeView(page), `${view}-view`);
+    }
+    const missing = await page.evaluate(() => {
+        const calls = [...document.querySelectorAll('*')].flatMap(el => [...el.attributes])
+            .filter(a => a.name.startsWith('on')).flatMap(a => a.value.match(/(?<![\w.])\w+(?=\()/g) || []);
+        return [...new Set(calls)].filter(name => name !== 'if' && typeof window[name] !== 'function');
+    });
+    assert.deepEqual(missing, []);
+});
+
+test('the timer starts, pauses, resumes and is discarded from its buttons', {}, async ({ page }) => {
+    const state = () => page.evaluate(() => timerState);
+    for (const [button, expected] of [['start', 'running'], ['pause', 'paused'], ['resume', 'running'], ['discard', 'idle']]) {
+        await page.evaluate(b => document.getElementById(`btn-${b}`).click(), button);
+        assert.equal(await state(), expected, button);
+    }
+});
+
+test('Escape cancels the add dialog', {}, async ({ page }) => {
+    const open = () => page.$eval('#add-modal', m => m.classList.contains('active'));
+    await page.evaluate(() => showAddModal());
+    assert.equal(await open(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await open(), false);
+});
+
 run(tests);
