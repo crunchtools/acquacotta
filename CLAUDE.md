@@ -118,7 +118,8 @@ Use these slash commands for structured development:
 │   └── 000-baseline/         # Current app baseline
 └── templates/                # Spec-kit templates
 
-app.py                        # Flask application
+app.py                        # Flask application: config, plugin registration, shared helpers
+routes/                       # The routes, one blueprint per area
 sheets_storage.py             # Google Sheets operations
 templates/                    # HTML templates
 ```
