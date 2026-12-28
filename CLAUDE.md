@@ -120,6 +120,8 @@ Use these slash commands for structured development:
 
 app.py                        # Flask application: config, plugin registration, shared helpers
 routes/                       # The routes, one blueprint per area
+travel_plugin/                # Travel plugin, one file per area; __init__.py publishes it
+social_plugin/                # Social Share plugin, laid out the same way
 sheets_storage.py             # Google Sheets operations
 templates/                    # HTML templates
 ```

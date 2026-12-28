@@ -59,11 +59,11 @@ COPY json_google_drive_storage.py .
 COPY json_pcloud_storage.py .
 COPY todos_plugin.py .
 COPY discussions_plugin.py .
-COPY travel_plugin.py .
+COPY travel_plugin/ travel_plugin/
 COPY plugin_common.py .
 COPY deep_links.py .
 COPY rt_plugin.py .
-COPY social_plugin.py .
+COPY social_plugin/ social_plugin/
 COPY settings_plugin.py .
 COPY timer_sync_plugin.py .
 COPY assistant_plugin.py .

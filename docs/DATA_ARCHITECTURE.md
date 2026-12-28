@@ -210,6 +210,7 @@ Duplicates are prevented at multiple layers:
 | `static/js/storage-*.js` | IndexedDB operations and sync logic, one file per area; `storage-db.js` holds the store schema |
 | `app.py` | Flask server: configuration, plugin registration, helpers the routes share |
 | `routes/*.py` | The routes, one file per area (`auth.py` has the OAuth flow, `sheets.py` the storage proxy) |
+| `travel_plugin/`, `social_plugin/` | The Travel and Social Share plugins, one file per area; `__init__.py` publishes the plugin |
 | `sheets_storage.py` | Google Sheets CRUD operations |
 | `templates/index.html` | The single-page app's markup |
 | `static/js/*.js` | The app's UI logic, one file per area, loaded in order with `defer`; `boot.js` starts it |
