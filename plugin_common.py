@@ -117,7 +117,7 @@ def check_version(transport, filename, expected):
 
 
 # Tries a server-side read-modify-write gets before it gives up; matches the
-# browser push's three attempts in static/js/storage.js.
+# browser push's three attempts in static/js/storage-db.js.
 UPDATE_ATTEMPTS = 3
 
 

@@ -11,7 +11,7 @@ reason = "By design, as with the MCP tokens beside it: the server is stateless (
 [[findings]]
 agent = "general"
 category = "quality"
-file = "static/js/storage.js"
-evidence = "const saved = { storedCredentials, cachedLocationFields, authStatus };"
+file = "static/js/storage-account.js"
+evidence = "storedCredentials: state.storedCredentials,"
 status = "not-a-bug"
 reason = "flushQueueAs runs only from consumePendingAuth, the first step of Storage.init, before any load, poll or timer has started, so no other work can observe the borrowed credentials. Threading credentials through processSyncQueue, syncOperationToSheets and authenticatedFetch would touch every request path for one call site."
