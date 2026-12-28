@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.43.3] - 2026-12-28
+
+### Security
+
+- To-do details, pomodoro names and types, and other stored values are now always shown as text. Before, crafted text in one of them could run as code on the main page. The page's scripts also moved out of `templates/index.html` into small files by area under `static/js/`, with no other change in behaviour.
+
 ## [2.43.2] - 2026-12-28
 
 ### Changed
